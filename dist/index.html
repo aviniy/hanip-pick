@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="배달 메뉴와 가게별 최소 주문금액을 비교합니다.">
+  <meta name="theme-color" content="#ffffff">
+  <title>한입픽 · 음식점 메뉴와 배달 최소 주문 금액</title>
+  <link rel="stylesheet" href="style.css?v=accounts-7">
+  <script defer src="catalog.js?v=combos-1"></script>
+  <script defer src="account.js?v=1"></script>
+  <script defer src="app.js?v=accounts-7"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap top-inner">
+    <a class="brand" href="#query">한입픽</a>
+    <div class="top-actions">
+      <a class="top-link" href="#results">가게 목록</a>
+      <div id="guest-actions" class="account-actions" hidden>
+        <button id="open-login" class="account-button" type="button" aria-haspopup="dialog" aria-controls="login-dialog">로그인</button>
+        <button id="open-signup" class="account-button signup-button" type="button" aria-haspopup="dialog" aria-controls="signup-dialog">회원가입</button>
+      </div>
+      <div id="member-actions" class="account-actions" hidden>
+        <span id="signed-in-user" class="signed-in-user"></span>
+        <button id="open-settings" class="account-button" type="button" aria-haspopup="dialog" aria-controls="settings-dialog">취향 설정</button>
+        <button id="logout" class="account-button" type="button">로그아웃</button>
+      </div>
+    </div>
+  </div>
+  <p id="account-notice" class="wrap account-message top-message" role="status" hidden></p>
+</header>
+<main class="wrap layout">
+  <section class="search-panel" aria-labelledby="search-title">
+    <h1 id="search-title">메뉴 검색</h1>
+    <form id="search-form" role="search">
+      <div class="search-controls">
+        <label class="sr-only" for="query">메뉴 또는 가게 검색</label>
+        <input id="query" type="search" placeholder="예: 안 매운 치킨" maxlength="100" autocomplete="off">
+        <button class="primary" type="submit">검색</button>
+      </div>
+      <div class="filters">
+        <div class="filter-field">
+          <label for="region">지역</label>
+          <div class="select-wrap"><select id="region"><option value="">전체 지역</option></select></div>
+        </div>
+        <div class="filter-field">
+          <label for="category">음식 종류</label>
+          <div class="select-wrap"><select id="category"><option value="">전체 종류</option></select></div>
+        </div>
+      </div>
+      <label class="delivery-filter">
+        <input id="delivery-only" type="checkbox">
+        <span>최소 주문 확인된 곳만</span><strong id="delivery-count"></strong>
+      </label>
+    </form>
+    <p id="taste-analysis" class="search-feedback" hidden></p>
+    <p id="search-feedback" class="search-feedback" role="status" hidden></p>
+  </section>
+  <section id="results" aria-labelledby="results-title">
+    <div class="results-head">
+      <div><h2 id="results-title" tabindex="-1">가게 목록</h2><p id="summary" aria-live="polite"></p></div>
+      <label class="select-wrap sort"><span class="sr-only">정렬 방식</span><select id="sort">
+        <option value="default">등록순</option>
+        <option value="name">가게명순</option>
+        <option value="price">메뉴 가격순</option>
+        <option value="minimum">최소 주문순</option>
+        <option value="excess" hidden disabled>초과금액순</option>
+        <option value="total" hidden disabled>합계 낮은순</option>
+        <option value="relevance" hidden disabled>취향 일치순</option>
+      </select></label>
+    </div>
+    <p id="combo-note" class="combo-note" hidden>배달비·할인·유료 옵션 제외</p>
+    <div id="list-head" class="list-head" aria-hidden="true" hidden>
+      <span>가게</span><span>메뉴</span><span>주문금액</span>
+    </div>
+    <div id="stores" class="store-list"></div>
+    <div id="pagination" class="pagination" aria-label="페이지 이동"></div>
+  </section>
+</main>
+<dialog id="info" aria-labelledby="dialog-title">
+  <div class="dialog-inner">
+    <div class="dialog-head"><div><p id="dialog-category"></p><h2 id="dialog-title"></h2></div>
+      <form method="dialog"><button aria-label="닫기" class="close">×</button></form>
+    </div>
+    <div id="dialog-body"></div>
+  </div>
+</dialog>
+<dialog id="login-dialog" class="account-dialog" aria-labelledby="login-title">
+  <div class="dialog-head">
+    <h2 id="login-title">로그인</h2>
+    <form method="dialog"><button aria-label="닫기" class="close">×</button></form>
+  </div>
+  <form id="login-form" class="account-form" method="post">
+    <div class="account-field">
+      <label for="login-username">아이디</label>
+      <input id="login-username" name="username" required maxlength="24" autocomplete="username" autocapitalize="none" spellcheck="false">
+    </div>
+    <div class="account-field">
+      <label for="login-password">비밀번호</label>
+      <input id="login-password" name="password" type="password" required maxlength="128" autocomplete="current-password">
+    </div>
+    <p id="login-message" class="account-message" role="status" hidden></p>
+    <button class="account-submit" type="submit">로그인</button>
+    <button id="login-to-signup" class="account-link" type="button">회원가입</button>
+  </form>
+</dialog>
+<dialog id="signup-dialog" class="account-dialog" aria-labelledby="signup-title">
+  <div class="dialog-head">
+    <h2 id="signup-title">회원가입</h2>
+    <form method="dialog"><button aria-label="닫기" class="close">×</button></form>
+  </div>
+  <form id="signup-form" class="account-form" method="post">
+    <div class="account-field">
+      <label for="signup-username">아이디</label>
+      <input id="signup-username" name="username" required minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="username-help">
+      <small id="username-help">영문, 숫자, 밑줄 3~24자</small>
+    </div>
+    <div class="account-field">
+      <label for="signup-password">비밀번호</label>
+      <input id="signup-password" name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password" aria-describedby="password-help">
+      <small id="password-help">8자 이상</small>
+    </div>
+    <div class="account-field">
+      <label for="signup-confirm">비밀번호 확인</label>
+      <input id="signup-confirm" name="confirm" type="password" required minlength="8" maxlength="128" autocomplete="new-password">
+    </div>
+    <div id="saved-preferences" class="account-field" hidden>
+      <label for="saved-profile-choice">이 브라우저에 저장한 취향과 지역</label>
+      <div class="select-wrap"><select id="saved-profile-choice"></select></div>
+    </div>
+    <p id="signup-message" class="account-message" role="status" hidden></p>
+    <button class="account-submit" type="submit">가입하기</button>
+  </form>
+</dialog>
+<dialog id="settings-dialog" class="account-dialog" aria-labelledby="settings-title">
+  <div class="dialog-head">
+    <h2 id="settings-title">취향 설정</h2>
+    <form method="dialog"><button aria-label="닫기" class="close">×</button></form>
+  </div>
+  <form id="settings-form" class="account-form" method="post">
+    <div class="account-field">
+      <label for="account-preference">음식 취향</label>
+      <textarea id="account-preference" name="preference" rows="2" maxlength="100" placeholder="예: 안 매운 치킨, 만 원 이하"></textarea>
+    </div>
+    <div class="account-field">
+      <label for="account-region">지역</label>
+      <div class="select-wrap"><select id="account-region" name="region"></select></div>
+    </div>
+    <p id="settings-message" class="account-message" role="status" hidden></p>
+    <button class="account-submit" type="submit">저장하고 검색</button>
+  </form>
+</dialog>
+<noscript><p class="wrap noscript">가게와 메뉴를 조회하려면 브라우저에서 JavaScript를 켜 주세요.</p></noscript>
+</body>
+</html>

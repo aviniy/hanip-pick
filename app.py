@@ -1,0 +1,240 @@
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+
+from flask import Blueprint, Flask, jsonify, request, send_from_directory, session
+from werkzeug.exceptions import BadRequest, RequestEntityTooLarge, UnsupportedMediaType
+
+from services.account_service import Accounts
+from services.database_service import Catalog, restaurant_summary
+from services.recommendation_service import SORT_KEYS, recommend
+from services.taste_analysis import MAX_BUDGET
+
+
+ROOT = Path(__file__).resolve().parent
+DIST = ROOT / "dist"
+DATABASE = ROOT / "data" / "restaurants.sqlite3"
+USERNAME = re.compile(r"[A-Za-z0-9_]{3,24}")
+
+
+class InvalidInput(Exception):
+    pass
+
+
+def optional_text(value, field, limit=80):
+    if value is None:
+        return None
+    if isinstance(value, str):
+        value = value.strip()
+        if not value or (len(value) <= limit and value.isprintable()):
+            return value or None
+    raise InvalidInput(f"{field}은(는) {limit}자 이내의 문자열이어야 합니다.")
+
+
+def json_object():
+    payload = request.get_json()
+    if not isinstance(payload, dict):
+        raise InvalidInput("JSON 객체를 보내 주세요.")
+    return payload
+
+
+def account_credentials(payload, minimum_length):
+    username = payload.get("username")
+    if not isinstance(username, str) or not USERNAME.fullmatch(username.strip()):
+        raise InvalidInput("아이디는 영문자, 숫자, 밑줄을 사용해 3~24자로 입력해 주세요.")
+    password = payload.get("password")
+    if not isinstance(password, str) or not minimum_length <= len(password) <= 128:
+        raise InvalidInput(f"비밀번호는 {minimum_length}~128자로 입력해 주세요.")
+    try:
+        password.encode("utf-8")
+    except UnicodeEncodeError:
+        raise InvalidInput("비밀번호의 형식을 확인해 주세요.") from None
+    return username.strip().lower(), password
+
+
+def create_app(database=None, accounts_database=None):
+    app = Flask(__name__, static_folder=None)
+    app.config["MAX_CONTENT_LENGTH"] = 8192
+    app.json.ensure_ascii = False
+    catalog_path = Path(DATABASE if database is None else database)
+    accounts_path = Path(app.instance_path) / "accounts.sqlite3" if accounts_database is None else Path(accounts_database)
+    if catalog_path.resolve() == accounts_path.resolve():
+        raise ValueError("음식점 데이터베이스와 계정 데이터베이스는 별도 파일이어야 합니다.")
+    catalog = Catalog(catalog_path)
+    accounts = Accounts(accounts_path)
+    app.config.update(
+        SECRET_KEY=accounts.signing_key,
+        SESSION_COOKIE_NAME="hanip_pick_session",
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+    )
+
+    def error_response(message, status):
+        return jsonify(success=False, error=message), status
+
+    @app.errorhandler(InvalidInput)
+    def invalid_input(error):
+        return error_response(str(error), 400)
+
+    @app.errorhandler(BadRequest)
+    def invalid_json(error):
+        return error_response("JSON 요청 형식을 확인해 주세요.", 400)
+
+    @app.errorhandler(UnsupportedMediaType)
+    def unsupported_media(error):
+        return error_response("Content-Type을 application/json으로 설정해 주세요.", 415)
+
+    @app.errorhandler(RequestEntityTooLarge)
+    def request_too_large(error):
+        return error_response("요청이 너무 큽니다.", 413)
+
+    @app.errorhandler(sqlite3.Error)
+    def database_error(error):
+        message = "데이터베이스에 연결할 수 없습니다." if request.blueprint == "account" else "음식점 데이터베이스에 연결할 수 없습니다."
+        return error_response(message, 503)
+
+    @app.get("/")
+    def index():
+        return send_from_directory(DIST, "index.html")
+
+    @app.get("/<any(style.css,app.js,catalog.js,grill.webp,account.js):filename>")
+    def asset(filename):
+        return send_from_directory(DIST, filename)
+
+    @app.get("/api/health")
+    def health():
+        catalog.health()
+        return jsonify(success=True, database="ok", recommendation="local")
+
+    @app.get("/api/categories")
+    def categories():
+        return jsonify(success=True, categories=catalog.categories())
+
+    @app.get("/api/regions")
+    def regions():
+        return jsonify(success=True, regions=catalog.regions())
+
+    @app.get("/api/restaurants")
+    def restaurants():
+        region = optional_text(request.args.get("region"), "region")
+        category = optional_text(request.args.get("category"), "category")
+        stores = catalog.restaurants(region, category)
+        return jsonify(success=True, restaurants=[restaurant_summary(store) for store in stores])
+
+    @app.get("/api/restaurants/<restaurant_id>")
+    def restaurant(restaurant_id):
+        stores = catalog.restaurants(restaurant_id=optional_text(restaurant_id, "restaurant_id", 160))
+        if not stores:
+            return error_response("해당 음식점을 찾지 못했습니다.", 404)
+        store = stores[0]
+        return jsonify(success=True, restaurant={**restaurant_summary(store), "menus": store["menus"]})
+
+    @app.post("/api/recommend")
+    def recommendations():
+        payload = json_object()
+        query = optional_text(payload.get("query"), "query", 100)
+        if query is None:
+            raise InvalidInput("검색어를 입력해 주세요.")
+        region = optional_text(payload.get("region"), "region")
+        category = optional_text(payload.get("category"), "category")
+        budget = payload.get("budget")
+        if budget is not None and (type(budget) is not int or not 1 <= budget <= MAX_BUDGET):
+            raise InvalidInput(f"budget은 1~{MAX_BUDGET:,} 사이의 정수여야 합니다.")
+        sort = payload.get("sort", "excess_price")
+        if not isinstance(sort, str) or sort not in SORT_KEYS:
+            raise InvalidInput("sort는 total_price, minimum_order, excess_price, relevance 중 하나여야 합니다.")
+        return jsonify(recommend(catalog, query, region, category, budget, sort))
+
+    account_api = Blueprint("account", __name__, url_prefix="/api/account")
+
+    def current_account():
+        account_id = session.get("account_id")
+        return accounts.get(account_id) if type(account_id) is int else None
+
+    def account_state(account, status=200):
+        token = session.get("csrf_token")
+        if not isinstance(token, str) or not token or not token.isascii():
+            token = session["csrf_token"] = secrets.token_urlsafe(32)
+        public = None if account is None else {key: account[key] for key in ("username", "preference", "region")}
+        return jsonify(success=True, account=public, csrf_token=token), status
+
+    def switch_account(account, status=200):
+        session.clear()
+        if account is not None:
+            session["account_id"] = account["id"]
+        return account_state(account, status)
+
+    def account_preferences(payload):
+        preference = payload.get("preference")
+        if isinstance(preference, str):
+            preference = " ".join(preference.split())
+        preference = optional_text(preference, "취향", 100) or ""
+        region = optional_text(payload.get("region"), "지역") or ""
+        if region and region not in catalog.regions():
+            raise InvalidInput("목록에서 지역을 선택해 주세요.")
+        return preference, region
+
+    @account_api.before_request
+    def check_csrf():
+        if request.method not in ("POST", "PUT"):
+            return None
+        token = session.get("csrf_token")
+        provided = request.headers.get("X-CSRF-Token", "")
+        if (not isinstance(token, str) or not token or not token.isascii() or not provided.isascii()
+                or not secrets.compare_digest(token, provided)):
+            return error_response("페이지를 새로고침하고 다시 시도해 주세요.", 403)
+        return None
+
+    @account_api.after_request
+    def prevent_account_caching(response):
+        response.cache_control.no_store = True
+        return response
+
+    @account_api.get("")
+    def read_account():
+        account = current_account()
+        if account is None and "account_id" in session:
+            return switch_account(None)
+        return account_state(account)
+
+    @account_api.post("/signup")
+    def signup():
+        payload = json_object()
+        username, password = account_credentials(payload, minimum_length=8)
+        preference, region = account_preferences(payload)
+        account = accounts.create(username, password, preference, region)
+        if account is None:
+            return error_response("이미 사용 중인 아이디예요.", 409)
+        return switch_account(account, 201)
+
+    @account_api.post("/login")
+    def login():
+        username, password = account_credentials(json_object(), minimum_length=1)
+        account = accounts.authenticate(username, password)
+        if account is None:
+            return error_response("아이디 또는 비밀번호를 확인해 주세요.", 401)
+        return switch_account(account)
+
+    @account_api.post("/logout")
+    def logout():
+        json_object()
+        return switch_account(None)
+
+    @account_api.put("/preferences")
+    def save_account_preferences():
+        account_id = session.get("account_id")
+        if type(account_id) is not int:
+            return error_response("로그인한 뒤 다시 시도해 주세요.", 401)
+        preference, region = account_preferences(json_object())
+        account = accounts.save_preferences(account_id, preference, region)
+        if account is None:
+            session.clear()
+            return error_response("로그인한 뒤 다시 시도해 주세요.", 401)
+        return account_state(account)
+
+    app.register_blueprint(account_api)
+    return app
+
+
+app = create_app()
