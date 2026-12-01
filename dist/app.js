@@ -197,6 +197,9 @@ function storeRow(store, recommendation, status) {
     const matched = new Set(recommendation.menus?.filter(item => item.is_preferred)
       .flatMap(item => item.matched_preferences));
     if (matched.size) menu.append(element("p", "menu-note", `조건 일치 · ${[...matched].join(", ")}`));
+    if (recommendation.matched_choices?.length) {
+      menu.append(element("p", "menu-note", `내 취향 · ${recommendation.matched_choices.join(", ")}`));
+    }
   } else {
     const preview = element("ul", "menu-preview");
     const matchedMenus = store.menus.filter(matchesMenu);
@@ -440,7 +443,7 @@ dialog.addEventListener("click", (event) => {
 dialog.addEventListener("close", () => detailRequest?.abort());
 
 function applyAccount(account) {
-  searchField.value = account?.preference ?? "";
+  searchField.value = account?.preference || (account?.choices ? "뭐 먹지" : "");
   const region = account?.region ?? "";
   regionField.value = [...regionField.options].some(option => option.value === region) ? region : "";
   state.rawQuery = searchField.value.trim();

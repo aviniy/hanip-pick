@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import os
 import re
 import secrets
@@ -8,6 +9,7 @@ from flask import Blueprint, Flask, jsonify, request, send_from_directory, sessi
 from werkzeug.exceptions import BadRequest, RequestEntityTooLarge, UnsupportedMediaType
 
 from services.account_service import Accounts
+from services.food_preferences import CHOICE_OPTIONS
 from services.database_service import Catalog, restaurant_summary
 from services.recommendation_service import SORT_KEYS, recommend
 from services.taste_analysis import MAX_BUDGET
@@ -162,10 +164,9 @@ def create_app(database=None, accounts_database=None):
         if query is None:
             raise InvalidInput("검색어를 입력해 주세요.")
         region = optional_text(payload.get("region"), "region")
-        if "region" not in payload:
-            account = current_account()
-            if account:
-                region = account["region"] or None
+        account = current_account()
+        if "region" not in payload and account:
+            region = account["region"] or None
         category = optional_text(payload.get("category"), "category")
         budget = payload.get("budget")
         if budget is not None and (type(budget) is not int or not 1 <= budget <= MAX_BUDGET):
@@ -173,7 +174,10 @@ def create_app(database=None, accounts_database=None):
         sort = payload.get("sort")
         if "sort" in payload and (not isinstance(sort, str) or sort not in SORT_KEYS):
             raise InvalidInput("지원하지 않는 정렬 방식입니다.")
-        return jsonify(recommend(catalog, query, region, category, budget, sort))
+        choices = json.loads(account["taste_choices"]) if account else {}
+        response = jsonify(recommend(catalog, query, region, category, budget, sort, choices))
+        response.cache_control.no_store = True
+        return response
 
     account_api = Blueprint("account", __name__, url_prefix="/api/account")
 
@@ -186,7 +190,9 @@ def create_app(database=None, accounts_database=None):
         if not isinstance(token, str) or not token or not token.isascii():
             token = session["csrf_token"] = secrets.token_urlsafe(32)
         public = None if account is None else {key: account[key] for key in ("username", "preference", "region")}
-        return jsonify(success=True, account=public, csrf_token=token), status
+        if public is not None and (choices := json.loads(account["taste_choices"])):
+            public["choices"] = choices
+        return jsonify(success=True, account=public, choice_options=CHOICE_OPTIONS, csrf_token=token), status
 
     def switch_account(account, status=200):
         session.clear()
@@ -202,7 +208,20 @@ def create_app(database=None, accounts_database=None):
         region = optional_text(payload.get("region"), "지역") or ""
         if region and region not in catalog.regions():
             raise InvalidInput("목록에서 지역을 선택해 주세요.")
-        return preference, region
+        choices = None
+        if "choices" in payload:
+            supplied = payload["choices"]
+            if not isinstance(supplied, dict) or supplied.keys() - CHOICE_OPTIONS.keys():
+                raise InvalidInput("취향 항목을 확인해 주세요.")
+            selected = {}
+            for group, options in CHOICE_OPTIONS.items():
+                values = supplied.get(group, [])
+                if not isinstance(values, list) or any(value not in options for value in values):
+                    raise InvalidInput("목록에서 취향을 선택해 주세요.")
+                if values:
+                    selected[group] = [value for value in options if value in values]
+            choices = json.dumps(selected, ensure_ascii=False)
+        return preference, region, choices
 
     @account_api.before_request
     def check_csrf():
@@ -231,8 +250,7 @@ def create_app(database=None, accounts_database=None):
     def signup():
         payload = json_object()
         username, password = account_credentials(payload, minimum_length=8)
-        preference, region = account_preferences(payload)
-        account = accounts.create(username, password, preference, region)
+        account = accounts.create(username, password, *account_preferences(payload))
         if account is None:
             return error_response("이미 사용 중인 아이디예요.", 409)
         return switch_account(account, 201)
@@ -255,8 +273,7 @@ def create_app(database=None, accounts_database=None):
         account_id = session.get("account_id")
         if type(account_id) is not int:
             return error_response("로그인한 뒤 다시 시도해 주세요.", 401)
-        preference, region = account_preferences(json_object())
-        account = accounts.save_preferences(account_id, preference, region)
+        account = accounts.save_preferences(account_id, *account_preferences(json_object()))
         if account is None:
             session.clear()
             return error_response("로그인한 뒤 다시 시도해 주세요.", 401)

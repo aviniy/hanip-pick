@@ -11,10 +11,10 @@
   <meta name="description" content="배달 메뉴와 가게별 최소 주문금액을 비교합니다.">
   <meta name="theme-color" content="#ffffff">
   <title>한입픽 · 음식점 메뉴와 배달 최소 주문 금액</title>
-  <link rel="stylesheet" href="style.css?v=regional-search-1">
+  <link rel="stylesheet" href="style.css?v=taste-options-1">
   <script defer src="catalog.js?v=combos-1"></script>
-  <script defer src="account.js?v=1"></script>
-  <script defer src="app.js?v=regional-search-1"></script>
+  <script defer src="account.js?v=taste-options-1"></script>
+  <script defer src="app.js?v=taste-options-1"></script>
 </head>
 <body>
 <header class="topbar">
@@ -131,6 +131,12 @@
       <label for="signup-confirm">비밀번호 확인</label>
       <input id="signup-confirm" name="confirm" type="password" required minlength="8" maxlength="128" autocomplete="new-password">
     </div>
+    <div class="account-field">
+      <label for="signup-region">기본 지역</label>
+      <div class="select-wrap"><select id="signup-region" name="region"></select></div>
+    </div>
+    <p class="choice-hint">좋아하는 항목을 골라 주세요. 여러 개 선택하거나 건너뛸 수 있어요.</p>
+    <div class="taste-groups"></div>
     <div id="saved-preferences" class="account-field" hidden>
       <label for="saved-profile-choice">이 브라우저에 저장한 취향과 지역</label>
       <div class="select-wrap"><select id="saved-profile-choice"></select></div>
@@ -145,8 +151,9 @@
     <form method="dialog"><button aria-label="닫기" class="close">×</button></form>
   </div>
   <form id="settings-form" class="account-form" method="post">
+    <div class="taste-groups"></div>
     <div class="account-field">
-      <label for="account-preference">음식 취향</label>
+      <label for="account-preference">자주 쓰는 검색어</label>
       <textarea id="account-preference" name="preference" rows="2" maxlength="100" placeholder="예: 안 매운 치킨, 만 원 이하"></textarea>
     </div>
     <div class="account-field">

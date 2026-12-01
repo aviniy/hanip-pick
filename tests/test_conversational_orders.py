@@ -1,0 +1,78 @@
+import re
+
+import pytest
+
+from app import create_app
+
+
+CASES = [
+    ("해장", "부산", r"국밥|해장국|곰탕|설렁탕|순[대댓]국|콩나물국|북엇국|황태국|갈비탕|육개장|어묵탕|짬뽕|[김치된장순두부부대]찌개", (
+        "어제 과음했더니 해장이 절실함 ㅠㅠ", "숙취 때문에 속 풀리는 거 없을까요?",
+        "해장 메뉴 ㅊㅊ", "술 마신 담날 속 풀 만한 거",
+    )),
+    ("김밥", "대전", r"김밥", (
+        "김밥 한 줄 먹을까 하는데", "김밥 좀 골라주시겠어요?",
+        "점메추! 김밥 ㄱㄱ", "오늘은 김밥으로 때울래",
+    )),
+    ("후식", "인천", r"케이[크킥]|쿠키|와플|크로플|빙수|아이스크림|휘낭시에|마카롱|스콘|티라미수|브라우니|타르트|푸딩|허니브레드|초콜릿|도넛", (
+        "밥은 먹었고 디저트 배는 따로 있지 ㅋㅋ", "식후에 먹을 달달한 후식 있을까요",
+        "커피랑 먹을 디저트 ㅊㅊ", "식사는 했어. 후식으로 달달한 거 하나만",
+    )),
+    ("냉면", "세종", r"냉면|냉모밀|막국수|냉소바|냉국수|냉우동|콩국수|메밀소바|밀면", (
+        "더워 죽겠다 냉면 좀", "냉면 한 그릇 부탁드려요",
+        "냉면 땡김 ㅋㅋ", "점심은 냉면으로 갈래",
+    )),
+    ("새우제외", "제주", r"볶음밥", (
+        "볶음밥 먹을 건데 새우는 빼줘", "새우 못 먹는데 볶음밥 있을까요?",
+        "새우 ㄴㄴ 볶음밥 ㄱㄱ", "볶음밥 주세요. 쉬림프는 안 먹어요",
+    )),
+    ("안매운돈까스", "부산", r"돈[까가][스츠]|돈카[츠스]|로스카츠|히레카츠", (
+        "맵찔이라 돈까스 안 매운 걸로", "매운맛 빼고 돈가스 추천해 주세요",
+        "돈까스 먹고픈데 매운 건 ㄴㄴ", "매운 거 못 먹거든요. 돈카츠 부탁해요",
+    )),
+    ("버거예산", "서울", r"버거", (
+        "버거 만오천 원 안으로 골라줘", "햄버거 15,000원 넘지 않는 걸로 부탁해요",
+        "버거 1.5만원 컷 가능?", "버거 먹고 싶은데 예산은 만 오천 원이야",
+    )),
+    ("피자", "충북", r"피자", (
+        "친구들이랑 피자 한 판 시키려구", "피자 나눠 먹을 만한 걸로 추천 부탁해요",
+        "저메추 피자 ㄱ?", "피자 시킬 건데 뭐가 괜찮을까",
+    )),
+]
+EXCLUDED = {"새우제외": ("새우", "excluded_ingredients", r"새우|[쉬슈]림프|에비|대하"),
+            "안매운돈까스": ("매운맛", "excluded_flavors", r"매운|불닭|매콤|마라|청양|불돈|디진다|땡초|얼큰")}
+
+
+@pytest.mark.parametrize(("intent", "region", "food", "queries"), CASES)
+def test_colloquial_orders_in_the_catalog(tmp_path, intent, region, food, queries):
+    client = create_app(accounts_database=tmp_path / "accounts.sqlite3").test_client()
+    for query in queries:
+        data = client.post("/api/recommend", json={"query": query, "region": region}).get_json()
+        orders = data["results"]
+        assert orders, query
+        for order in orders[:3]:
+            mains = [m for m in order["menus"] if m["is_preferred"]]
+            assert mains and all(re.search(food, m["name"].replace(" ", "")) for m in mains), query
+            assert not any(re.search("냉면육수|피자네소금빵|스프라이트|도시락김", m["name"].replace(" ", "")) for m in mains), query
+            if any(word in query for word in ("한 줄", "한 판", "한 그릇")):
+                assert sum(m["quantity"] for m in mains) == 1, query
+        for order in orders:
+            assert order["restaurant"]["region"] == region, query
+            assert order["minimum_order"] <= order["total_price"] == sum(m["quantity"] * m["unit_price"] for m in order["menus"]), query
+            if intent in EXCLUDED:
+                tag, field, pattern = EXCLUDED[intent]
+                assert tag in data["analysis"][field], query
+                assert not any(re.search(pattern, m["name"].replace("안매운", "순한")) for m in order["menus"]), query
+            if intent == "버거예산":
+                assert order["total_price"] <= data["budget"] == 15000, query
+
+
+def test_no_unrelated_substitute_and_multiple_exclusions(tmp_path):
+    client = create_app(accounts_database=tmp_path / "accounts.sqlite3").test_client()
+    for query in ("노트북 충전기 추천해줘", "버거 500원 이하"):
+        assert not client.post("/api/recommend", json={"region": "서울", "query": query}).json["results"]
+    data = client.post("/api/recommend", json={"region": "제주", "query": "새우랑 오징어 둘 다 못 먹어. 볶음밥 추천"}).json
+    assert set(data["analysis"]["excluded_ingredients"]) == {"새우", "오징어"}
+    assert data["results"]
+    for order in data["results"]:
+        assert not any(re.search("새우|쉬림프|오징어|한치|진미채", line["name"]) for line in order["menus"])

@@ -32,7 +32,7 @@ FOOD_TAGS = {
     "생선": FoodTag("ingredients", "생선 물고기",
                   "생선 고등어 삼치 꽁치 동태 명태 가자미 연어 광어 도미 참치 멸치 갈치 대구살 가쓰오 황태 명란 진미채 젓갈",
                   ("해산물",)),
-    "새우": FoodTag("ingredients", "새우 세우", "새우 쉬림프 에비후라이 에비동 대하", ("해산물",)),
+    "새우": FoodTag("ingredients", "새우 세우 쉬림프 슈림프", "새우 쉬림프 슈림프 에비후라이 에비동 대하", ("해산물",)),
     "오징어": FoodTag("ingredients", "오징어", "오징어 진미채 한치", ("해산물",)),
     "조개": FoodTag("ingredients", "조개 조개류 패류 굴", "조개 홍합 바지락 백합 꼬막 가리비 석화 생굴 굴전 굴국 굴구이 굴짬뽕 새조개 대합", ("해산물",)),
     "게": FoodTag("ingredients", "꽃게 게살 게장", "대게 꽃게 킹크랩 게살 게장 크랩", ("해산물",)),
@@ -114,6 +114,11 @@ FOOD_TAGS = {
     "칼국수": FoodTag("menus", "칼국수 칼국슈", "칼국수 칼국슈", ("국물", "면")),
     "쌀국수": FoodTag("menus", "쌀국수", "쌀국수", ("국물", "면")),
     "국밥": FoodTag("menus", "국밥", "국밥", ("국물",)),
+    "김밥": FoodTag("menus", "김밥 김빱", "김밥 김빱", ("간편식",)),
+    "볶음밥": FoodTag("menus", "볶음밥 볶음밥류", "볶음밥", ("볶음", "든든한식사")),
+    "냉면": FoodTag("menus", "냉면 물냉 비냉", "냉면 물냉 비냉", ("면", "시원한음식")),
+    "해장국물": FoodTag("categories", "해장 숙취 술병 술병났음 술병났어 속풀리는 속풀만한",
+                   "국밥 순대국 순댓국 곰탕 해장국 설렁탕 북엇국 황태국 콩나물국 갈비탕 어묵탕 육개장 짬뽕", ("국물",)),
     "순댓국": FoodTag("menus", "순댓국 순대국", "순댓국 순대국 순대국밥", ("국밥",)),
     "해장국": FoodTag("menus", "해장국 뼈해장국", "해장국 뼈해장국", ("국물",)),
     "육개장": FoodTag("menus", "육개장", "육개장", ("국물", "얼큰한맛")),
@@ -160,10 +165,15 @@ def alias_pattern(word):
 
 QUERY_PATTERN = re.compile("|".join(map(alias_pattern, longest_first(QUERY_TAGS))))
 MENU_PATTERN = re.compile("|".join(map(re.escape, longest_first(MENU_TAGS))))
+SECONDARY_TAGS = {
+    tag: re.compile("|".join(FOOD_TAGS[tag].menu_words.split()))
+    for tag in ("시원한음식", "가벼운식사", "단백질식사", "든든한식사", "바삭한음식", "간편식", "나눔메뉴", "부드러운음식", "해장국물")
+}
+SWEETS = re.compile(r"케이[크킥]|쿠키|초콜릿|초코칩|와플|크로플|휘낭시에|마카롱|티라미수|빙수|아이스크림|브라우니|타르트|푸딩|도넛|허니브레드")
 MILD_WORDS = re.compile(r"순한맛|순한|안매운|맵지않은|매운맛없음|매운맛제외|안맵|맵기없음|백짬뽕|하얀짬뽕")
 ADD_ON_WORDS = re.compile(
     r"^(?!.*\+).*(?:추가|토핑|소스|다대기)(?:\([^)]*\)|\[[^\]]*\])*$|"
-    r"추가(?:토핑|소스|육수|사리)|국밥다대기|^(?:맛있는|서비스)?(?:국물|육수)\d*(?:ml|l|팩|컵)?$"
+    r"추가(?:토핑|소스|육수|사리)|국밥다대기|(?:냉면|모밀|국밥)(?:육수|양념장|사리)(?:\([^)]*\)|\d*(?:ml|팩)?)$|^(?:맛있는|서비스)?(?:국물|육수)\d*(?:ml|l|팩|컵)?$"
 )
 NEGATED_MENU_WORDS = re.compile(r"(?<=[(\[/,])[가-힣]+(?:x|×|없음|미포함)(?=[)\]/,]|$)")
 SIDE_WORDS = re.compile(
@@ -173,38 +183,43 @@ SIDE_WORDS = re.compile(
 )
 
 NEGATIVE_FLAVORS = (
-    ("매운맛", re.compile(r"안\s*매운(?:\s*맛)?|안\s*맵(?:게|고|지|다|습니다)|맵\s*지\s*않(?:은|게|는|고|아(?:요)?|다)|매운\s*맛\s*없는")),
+    ("매운맛", re.compile(r"맵찔이(?:라서|라|인데|예요|에요)?|안\s*매운(?:\s*맛)?|안\s*맵(?:게|고|지|다|습니다)|맵\s*지\s*않(?:은|게|는|고|아(?:요)?|다)|매운\s*맛\s*없는")),
     ("기름진맛", re.compile(r"(?:기름지|느끼하)\s*지\s*않(?:은|게|는|고|아(?:요)?|다)|안\s*느끼한")),
 )
 EXCLUSION_MARKER = re.compile(
-    r"빼\s*(?:고|줘|주세요)|제외(?:\s*(?:하고|해\s*줘|한|해서))?|말고|없이|없는|"
-    r"(?:(?:건|것은?|거는?|맛은?|음식은?)\s*)?(?:싫(?:어(?:요)?|고|은데|다|습니다)|못\s*먹(?:어(?:요)?|는|고|습니다)|피하고\s*싶(?:어|다|어요))"
+    r"(?:둘\s*다\s*|전부\s*)?(?:빼\s*(?:고|줘(?:요)?|주(?:세요|시고|실래요))|제외(?:\s*(?:하고|해\s*줘|한|해서))?|말고|없이|없는)|"
+    r"(?:(?:둘\s*다|전부|건|것은?|거는?|맛은?|음식은?)\s*)?(?:싫(?:어(?:요)?|고|은데|다|습니다)|(?:못|안)\s*먹(?:어(?:요)?|는데|는|고|거든(?:요)?|습니다)|피하고\s*싶(?:어|다|어요))"
 )
 EXCLUSION_WORD = re.compile(
     r"(?P<term>[\w]+)(?:\s+(?:들어\s*(?:간|있는)|포함된))?"
-    r"(?:\s+(?:맛|요리|음식|메뉴|거|것|걸)[을를은는이가]?)?$"
+    r"(?:\s+(?:맛|요리|음식|메뉴|거|것|걸|건)[을를은는이가]?)?$"
 )
 EXCLUSION_JOIN = re.compile(r"(?:[,·/]|이랑|랑|하고|및|그리고|과|와)$")
 AMOUNT_SMALL = r"(?:\d[\d,]*|(?:(?:[\d일이삼사오육칠팔구]?[천백십]\s*)+[일이삼사오육칠팔구]?|[일이삼사오육칠팔구]))"
 AMOUNT = rf"(?:(?:\d[\d,]*(?:\.\d+)?|[일이삼사오육칠팔구십]+)?\s*만(?:\s*{AMOUNT_SMALL})?|{AMOUNT_SMALL})"
 BUDGET = re.compile(
     rf"(?:(?:{AMOUNT})\s*(?:원\s*)?[~～–-]\s*)?(?P<amount>{AMOUNT})\s*원"
-    r"(?:\s*(?P<rule>미만|이하|이내|내로|정도|까지|어치)(?:로)?)?"
+    r"(?:\s*(?P<rule>미만|이하|이내|내로|정도|까지|어치|안으로|넘지\s*않는|안\s*넘는|컷)(?:로)?)?(?:이야|이에요|입니다)?"
 )
 LABELED_BUDGET = re.compile(
     rf"(?<!\w)(?:예산[은는]?|최대)\s*(?P<amount>{AMOUNT})(?!\w)"
     r"(?:\s*(?P<rule>미만|이하|이내|내로|정도|까지)(?:로)?)?"
 )
 DINE_VERB = re.compile(r"먹고\s*싶|먹을\s*수\s*있는")
-CRAVING = re.compile(r"[땡당](?:긴다|기네(?:요)?|겨(?:요)?|기는|기는데(?:요)?|긴데|길\s*때)|생각\s*나(?:는데|는|네|요|서)?")
+CRAVING = re.compile(r"[땡당](?:긴다|김|기네(?:요)?|겨(?:요)?|기는|기는데(?:요)?|긴데|길\s*때)|생각\s*나(?:는데|는|네|요|서)?")
 REQUEST_WORDS = re.compile(
+    r"(?:골라|추천해|찾아)\s*(?:주시겠어요|주실래요|주세요|줘요|줘)|"
+    r"(?:추천\s*)?부탁(?:드립니(?:다|당)|드려요|할게(?:요)?|해요|해)|주세요|(?:있|없)(?:을까(?:요)?|나요|을런지)|"
+    r"시켜\s*(?=먹)|먹을래(?:요)?|먹을게(?:요)?|"
+    r"먹을\s*(?:건데|까\s*하는데|만한)|먹고픈데|시킬\s*건데|시키려(?:구|고)|"
+    r"(?:한|두)\s*(?:그릇|줄|판)(?![가-힣])|하나만|뭐가\s*괜찮을까|때울래|갈래|가능[?？]|"
     r"먹고\s*싶(?:은데(?:요)?|어요|어|다|네|은)?|먹을\s*수\s*있는|"
     r"추천\s*(?:해\s*(?:줘요|줘|주세요|주실래요)?|좀|부탁(?:해요)?)?|"
     r"찾아\s*(?:주세요|줘)|위주로|(?<!\w)(?:예산[은는]?|최대|오늘[은도]?|그냥|가급적|제발|뭔가)(?!\w)"
 )
 FILLER_WORDS = {
     "거", "것", "거나", "거나요", "걸로", "그리고", "근데", "랑", "로", "요", "도", "를", "을", "조금", "좀", "추천", "만", "류",
-    "요리", "요리가", "요리로", "음식", "음식이", "음식은", "음식을", "음식으로", "음식으로는", "메뉴", "메뉴가", "메뉴를", "메뉴로", "식사", "거로", "걸", "걸요", "인", "이", "가", "은", "는", "과", "와",
+    "요리", "요리가", "요리로", "음식", "음식이", "음식은", "음식을", "음식으로", "음식으로는", "메뉴", "메뉴가", "메뉴를", "메뉴로", "식사", "거로", "걸", "걸요", "인", "이", "가", "은", "는", "과", "와", "으로", "으로는", "점심은", "저녁은", "뭐", "하나", "할",
 }
 KOREAN_DIGITS = dict(zip("일이삼사오육칠팔구", range(1, 10)))
 SMALL_UNITS = {"천": 1000, "백": 100, "십": 10}
@@ -293,7 +308,9 @@ def exclusion_words(prefix):
 
 
 def analyze_taste(query):
-    text = unicodedata.normalize("NFKC", query).casefold()
+    text = re.sub(r"ㄴㄴ", " 말고 ", query)
+    text = re.sub(r"(?:점|저)메추|ㅊㅊ|ㄱㄱ|ㄱ[?？]|[ㅋㅎㅠㅜ]+", " ", text)
+    text = unicodedata.normalize("NFKC", text).casefold()
     text = re.sub(r"부담\s*없이", "편안하게", text)
     text = re.sub(r"([가-힣]{2,}?)(?:이|가|을|를)\s+(?:듬뿍\s*)?(?:올라간|들어간|들어있는|올린)", r"\1 ", text)
     meal_sentence = DINE_VERB.search(text) or CRAVING.search(text)
@@ -340,11 +357,15 @@ def analyze_taste(query):
 def menu_tags(label, category):
     """긴 표기를 우선한다. 예를 들어 우삼겹은 삼겹살 표기로 쪼개지지 않는다."""
     scan = NEGATED_MENU_WORDS.sub("", label)
+    scan = re.sub(r"스프라이트|도시락김(?:구이)?|피자네소금빵|피자맛|치킨무(?!침)|짬뽕(?:맛|군)?만두", "", scan)
     tags = {tag: 3 for match in MENU_PATTERN.finditer(scan) for tag in MENU_TAGS[match[0]]}
     # 한 표기에 여러 음식 특성이 겹칠 수 있다. 긴 메뉴명 매칭과 별도로 읽는다.
-    for tag in ("시원한음식", "가벼운식사", "단백질식사", "든든한식사", "바삭한음식", "간편식", "나눔메뉴", "부드러운음식"):
-        if any(word in scan for word in FOOD_TAGS[tag].menu_words.split()):
+    for tag, pattern in SECONDARY_TAGS.items():
+        if pattern.search(scan):
             tags.setdefault(tag, 2)
+    if SWEETS.search(scan):
+        tags.setdefault("디저트", 3)
+        tags.setdefault("단맛", 2)
     if label == "회":
         tags["회"] = 3
     pending = list(tags)
@@ -405,7 +426,7 @@ class MenuMatcher:
         denominator = 3 * self.total_weight
         core = matched_weight == self.total_weight
         direct_match = next((phrase for term, phrase in self.direct if term in label), "")
-        if direct_match and not add_on:
+        if direct_match and not add_on and (core or normalize(direct_match) not in QUERY_TAGS):
             return 100, matched if core else (direct_match,), True
         if add_on and not literal_match:
             return 0, matched, False

@@ -12,30 +12,30 @@ class AccountStore:
 
     def get(self, account_id):
         return self.fetch_one(
-            "SELECT id, username, preference, region FROM accounts WHERE id = %s", (account_id,),
+            "SELECT id, username, preference, region, taste_choices FROM accounts WHERE id = %s", (account_id,),
         )
 
-    def create(self, username, password, preference, region):
+    def create(self, username, password, preference, region, choices=None):
         password_hash = generate_password_hash(password, method="scrypt")
         return self.fetch_one("""
-            INSERT INTO accounts (username, password_hash, preference, region) VALUES (%s, %s, %s, %s)
-            ON CONFLICT(username) DO NOTHING RETURNING id, username, preference, region
-        """, (username, password_hash, preference, region))
+            INSERT INTO accounts (username, password_hash, preference, region, taste_choices) VALUES (%s, %s, %s, %s, %s)
+            ON CONFLICT(username) DO NOTHING RETURNING id, username, preference, region, taste_choices
+        """, (username, password_hash, preference, region, choices or "{}"))
 
     def authenticate(self, username, password):
         account = self.fetch_one("""
-            SELECT id, username, password_hash, preference, region FROM accounts WHERE username = %s
+            SELECT id, username, password_hash, preference, region, taste_choices FROM accounts WHERE username = %s
         """, (username,))
         password_hash = account["password_hash"] if account else self.dummy_hash
         if check_password_hash(password_hash, password) and account:
-            return {field: account[field] for field in ("id", "username", "preference", "region")}
+            return {field: account[field] for field in ("id", "username", "preference", "region", "taste_choices")}
         return None
 
-    def save_preferences(self, account_id, preference, region):
+    def save_preferences(self, account_id, preference, region, choices=None):
         return self.fetch_one("""
-            UPDATE accounts SET preference = %s, region = %s WHERE id = %s
-            RETURNING id, username, preference, region
-        """, (preference, region, account_id))
+            UPDATE accounts SET preference = %s, region = %s, taste_choices = COALESCE(%s, taste_choices) WHERE id = %s
+            RETURNING id, username, preference, region, taste_choices
+        """, (preference, region, choices, account_id))
 
 
 class Accounts(AccountStore):
@@ -61,6 +61,9 @@ class Accounts(AccountStore):
                     session_key BLOB NOT NULL
                 )
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(accounts)")}
+            if "taste_choices" not in columns:
+                db.execute("ALTER TABLE accounts ADD COLUMN taste_choices TEXT NOT NULL DEFAULT '{}'")
             row = db.execute("SELECT session_key FROM account_config WHERE id = 1").fetchone()
             if row is None:
                 self.signing_key = secrets.token_bytes(32)

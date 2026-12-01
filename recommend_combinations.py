@@ -79,7 +79,7 @@ def combinations_by_menu(menus, minimum):
     return {index: by_price[price] for index, price in eligible}
 
 
-def best_order(items, minimum, budget=None):
+def best_order(items, minimum, budget=None, *, single_main=False):
     """items의 (메뉴 ID, 가격, 점수, 핵심 메뉴 여부)로 단일 가게의 주문을 계산한다."""
     if minimum is None or (budget is not None and budget < minimum):
         return None
@@ -102,7 +102,10 @@ def best_order(items, minimum, budget=None):
             continue
         next_states = states.copy()
         for (subtotal, has_core), (negative_score, count, repeats, path) in states.items():
-            for quantity in range(1, MAX_QUANTITY + 1):
+            if single_main and core and has_core:
+                continue
+            max_quantity = 1 if single_main and core else MAX_QUANTITY
+            for quantity in range(1, max_quantity + 1):
                 total = subtotal + price * quantity
                 if total > limit:
                     break

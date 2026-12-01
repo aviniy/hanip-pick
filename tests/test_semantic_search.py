@@ -64,3 +64,18 @@ def test_semantic_menu_neighbors_and_exclusions():
     assert "기름진맛" in analyze_taste("기름진 건 피하고 싶어").excluded
     assert not MenuMatcher(analyze_taste("담백한 한식"), False).rate("얼큰 돼지국밥", "한식")[2]
     assert search_context("대구탕 먹고 싶어")[1] is None
+
+
+def test_selected_aroma_and_flavor_rank_only_eligible_orders(client):
+    choices = {"aroma": ["마늘향"], "flavor": ["매콤한 맛"]}
+    token = client.get("/api/account").json["csrf_token"]
+    assert client.post("/api/account/signup", headers={"X-CSRF-Token": token}, json={
+        "username": "aroma_test", "password": "test-only-password", "choices": choices, "region": "부산",
+    }).status_code == 201
+    data = client.post("/api/recommend", json={"query": "뭐 먹지"}).json
+    assert data["results"][0]["matched_choices"]
+    assert any("마늘향" in z["matched_choices"] for z in data["results"])
+    specific = client.post("/api/recommend", json={"query": "매운 거는 못 먹어. 돈까스 추천"}).json
+    assert specific["results"]
+    assert all("매콤한 맛" not in z["matched_choices"] for z in specific["results"])
+    assert all(any(m["is_preferred"] and "돈가스" in m["matched_preferences"] for m in z["menus"]) for z in specific["results"])

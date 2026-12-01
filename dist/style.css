@@ -496,6 +496,16 @@ dialog::backdrop { background: #20272373; }
 }
 
 .account-field textarea { resize: vertical; }
+.choice-hint { margin: 0; color: var(--muted); font-size: .8rem; }
+.taste-groups { display: grid; gap: 10px; }
+.taste-groups fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.taste-groups legend { margin-bottom: 4px; font-size: .85rem; font-weight: 650; }
+.taste-groups label {
+  display: inline-flex; align-items: center; gap: 5px; margin: 2px 5px 2px 0;
+  padding: 4px 7px; border: 1px solid var(--field); border-radius: 3px; cursor: pointer; font-size: .82rem;
+}
+.taste-groups label:has(:checked) { border-color: var(--accent); }
+.taste-groups input { margin: 0; accent-color: var(--accent); }
 .account-field .select-wrap select { font-size: .875rem; }
 
 .account-submit {

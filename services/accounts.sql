@@ -5,3 +5,4 @@ CREATE TABLE IF NOT EXISTS accounts (
     preference text NOT NULL,
     region text NOT NULL
 );
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS taste_choices text NOT NULL DEFAULT '{}';

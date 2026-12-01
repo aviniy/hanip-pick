@@ -229,3 +229,31 @@ def test_guest_catalog_and_recommendations_need_no_account(client):
     assert result.status_code == 200
     assert result.get_json()["results"]
     assert account_state(client)["account"] is None
+
+
+def test_grouped_choices_survive_login_edits_and_older_clients(client):
+    choices = {"cuisine": ["한식", "일식"], "flavor": ["담백한 맛"], "aroma": ["마늘향", "들깨향"]}
+    state = signup(client, choices=choices, region="서울")
+    assert state["account"]["choices"] == choices
+    assert set(state["choice_options"]) == {"cuisine", "flavor", "aroma"}
+    guest = read_state(mutate(client, "/logout", state["csrf_token"], {}))
+    signed_in = read_state(mutate(client, "/login", guest["csrf_token"], {
+        "username": "fixture_user", "password": FIXTURE_PASSWORD,
+    }))
+    assert signed_in["account"]["choices"] == choices
+    token = signed_in["csrf_token"]
+    legacy_save = read_state(mutate(client, "/preferences", token, {"region": "부산"}, method="PUT"))
+    assert legacy_save["account"]["choices"] == choices
+    for invalid in ({"aroma": ["x"]}, {"other": []}, {"flavor": "매콤한 맛"}, None):
+        assert mutate(client, "/preferences", token, {"choices": invalid}, method="PUT").status_code == 400
+    cleared = read_state(mutate(client, "/preferences", token, {"choices": {}}, method="PUT"))
+    assert not cleared["account"].get("choices")
+
+
+def test_existing_account_database_gains_choices_without_losing_preferences(accounts_database):
+    with closing(sqlite3.connect(accounts_database)) as db, db:
+        db.execute("CREATE TABLE accounts (id INTEGER PRIMARY KEY, username TEXT UNIQUE, password_hash TEXT, preference TEXT, region TEXT)")
+        db.execute("INSERT INTO accounts VALUES (1, 'existing', 'fixture', '새우 제외', '대구')")
+    create_app(accounts_database=accounts_database)
+    with closing(sqlite3.connect(accounts_database)) as db:
+        assert db.execute("SELECT preference, region, taste_choices FROM accounts").fetchone() == ("새우 제외", "대구", "{}")

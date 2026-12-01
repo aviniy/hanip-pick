@@ -17,6 +17,7 @@ function installAccounts(regions, onApply, request) {
   const settingsForm = document.querySelector("#settings-form");
   const preferenceField = document.querySelector("#account-preference");
   const regionField = document.querySelector("#account-region");
+  const signupRegion = document.querySelector("#signup-region");
   const legacyFields = document.querySelector("#saved-preferences");
   const legacySelect = document.querySelector("#saved-profile-choice");
 
@@ -25,6 +26,35 @@ function installAccounts(regions, onApply, request) {
   let busy = false;
   let availableRegions = new Set();
   let legacyProfiles = [];
+  let choiceOptions = {};
+  const groupLabels = { cuisine: "음식 종류", flavor: "맛", aroma: "향" };
+
+  function showChoices(form, selected = {}) {
+    const container = form.querySelector(".taste-groups");
+    container.replaceChildren();
+    for (const [group, title] of Object.entries(groupLabels)) {
+      const fieldset = document.createElement("fieldset");
+      const legend = document.createElement("legend");
+      legend.textContent = title;
+      fieldset.append(legend);
+      for (const value of choiceOptions[group] ?? []) {
+        const label = document.createElement("label");
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.name = group;
+        input.value = value;
+        input.checked = selected[group]?.includes(value) ?? false;
+        label.append(input, document.createTextNode(value));
+        fieldset.append(label);
+      }
+      container.append(fieldset);
+    }
+  }
+
+  function readChoices(form) {
+    const data = new FormData(form);
+    return Object.fromEntries(Object.keys(groupLabels).map(group => [group, data.getAll(group)]));
+  }
 
   function showMessage(area, text = "") {
     area.textContent = text;
@@ -32,6 +62,7 @@ function installAccounts(regions, onApply, request) {
   }
 
   function acceptSession(data) {
+    choiceOptions = data.choice_options ?? {};
     current = data.account;
     csrf = data.csrf_token;
     guest.hidden = Boolean(current);
@@ -51,11 +82,13 @@ function installAccounts(regions, onApply, request) {
   }
 
   function setRegions(values) {
-    const selected = regionField.options.length ? regionField.value : current?.region;
     availableRegions = new Set(values);
-    regionField.replaceChildren(new Option("전체 지역", ""),
-      ...Array.from(availableRegions, region => new Option(region, region)));
-    regionField.value = availableRegions.has(selected) ? selected : "";
+    for (const field of [regionField, signupRegion]) {
+      const selected = field.value;
+      field.replaceChildren(new Option("전체 지역", ""),
+        ...Array.from(availableRegions, region => new Option(region, region)));
+      field.value = availableRegions.has(selected) ? selected : "";
+    }
   }
 
   function fillLegacyChoices() {
@@ -81,6 +114,7 @@ function installAccounts(regions, onApply, request) {
   }
 
   function openSignup() {
+    showChoices(signupForm);
     fillLegacyChoices();
     showMessage(document.querySelector("#signup-message"));
     signup.showModal();
@@ -88,6 +122,7 @@ function installAccounts(regions, onApply, request) {
   }
 
   function openSettings() {
+    showChoices(settingsForm, current.choices);
     preferenceField.value = current.preference;
     regionField.value = availableRegions.has(current.region) ? current.region : "";
     showMessage(document.querySelector("#settings-message"));
@@ -157,20 +192,20 @@ function installAccounts(regions, onApply, request) {
       return;
     }
     const legacy = legacyProfiles[legacySelect.value];
-    const values = { username, password };
+    const values = { username, password, region: signupRegion.value, choices: readChoices(signupForm) };
     if (legacy) {
       values.preference = legacy.preference;
-      values.region = availableRegions.has(legacy.region) ? legacy.region : "";
+      if (!values.region && availableRegions.has(legacy.region)) values.region = legacy.region;
     }
     changeAccount("signup", "POST", values, message, signupForm.querySelector(".account-submit"), () => {
       signup.close();
-      openSettings();
+      settingsButton.focus();
     });
   });
 
   settingsForm.addEventListener("submit", event => {
     event.preventDefault();
-    const values = { preference: preferenceField.value, region: regionField.value };
+    const values = { preference: preferenceField.value, region: regionField.value, choices: readChoices(settingsForm) };
     changeAccount("preferences", "PUT", values, document.querySelector("#settings-message"),
       settingsForm.querySelector(".account-submit"), () => {
         settings.close();
