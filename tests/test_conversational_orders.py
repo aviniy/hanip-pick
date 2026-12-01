@@ -56,6 +56,7 @@ def test_colloquial_orders_in_the_catalog(tmp_path, intent, region, food, querie
             assert not any(re.search("냉면육수|피자네소금빵|스프라이트|도시락김", m["name"].replace(" ", "")) for m in mains), query
             if any(word in query for word in ("한 줄", "한 판", "한 그릇")):
                 assert sum(m["quantity"] for m in mains) == 1, query
+                assert all("참치2 야채2" not in m["name"] for m in mains), query
         for order in orders:
             assert order["restaurant"]["region"] == region, query
             assert order["minimum_order"] <= order["total_price"] == sum(m["quantity"] * m["unit_price"] for m in order["menus"]), query
