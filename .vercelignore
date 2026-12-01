@@ -13,3 +13,6 @@
 !dist/*.webp
 !data
 !data/restaurants.sqlite3
+!models
+!models/ko-food
+!models/ko-food/*

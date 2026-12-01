@@ -13,6 +13,7 @@ const comboNote = document.querySelector("#combo-note");
 const listHead = document.querySelector("#list-head");
 const grid = document.querySelector("#stores");
 const categoryField = document.querySelector("#category");
+const resultCategories = document.querySelector("#result-categories");
 const sortField = document.querySelector("#sort");
 const excessOption = sortField.querySelector('option[value="excess"]');
 const totalOption = sortField.querySelector('option[value="total"]');
@@ -32,7 +33,7 @@ function won(amount) {
 
 const categories = [...new Set(stores.map(store => store.category))]
   .sort((a, b) => a.localeCompare(b, "ko"));
-const state = { query: "", rawQuery: "", page: 1, response: null, pending: null, error: "" };
+const state = { query: "", rawQuery: "", page: 1, resultCategory: "", response: null, pending: null, error: "" };
 for (const region of regions) regionField.add(new Option(region, region));
 for (const category of categories) categoryField.add(new Option(category, category));
 
@@ -240,6 +241,31 @@ function pageButton(label, change, disabled) {
   return button;
 }
 
+function renderCategories(orders) {
+  const counts = new Map();
+  for (const { restaurant } of orders) counts.set(restaurant.category, (counts.get(restaurant.category) ?? 0) + 1);
+  resultCategories.hidden = counts.size < 2;
+  if (resultCategories.hidden) {
+    state.resultCategory = "";
+    resultCategories.replaceChildren();
+    return;
+  }
+  const categories = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ko"));
+  const buttons = [["", orders.length], ...categories].map(([name, count]) => {
+    const button = element("button", "", `${name || "전체"} ${count}`);
+    button.type = "button";
+    button.setAttribute("aria-pressed", String(state.resultCategory === name));
+    button.addEventListener("click", () => {
+      state.resultCategory = name;
+      state.page = 1;
+      render();
+      resultCategories.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+    });
+    return button;
+  });
+  resultCategories.replaceChildren(...buttons);
+}
+
 function render() {
   const response = state.response;
   const recommendations = new Map(response?.results.map(choice => [choice.restaurant_id, choice]));
@@ -256,7 +282,9 @@ function render() {
   });
   const withDelivery = matching.filter(store => store.minimum !== null);
   deliveryCount.textContent = `${withDelivery.length}곳`;
-  const filtered = deliveryFilter.checked ? withDelivery : matching;
+  renderCategories(response?.results ?? []);
+  const available = deliveryFilter.checked ? withDelivery : matching;
+  const filtered = state.resultCategory ? available.filter(store => store.category === state.resultCategory) : available;
   if (staticOnly && state.query) {
     for (const store of filtered) {
       const choice = recommend(store);
@@ -268,10 +296,13 @@ function render() {
   relevanceOption.disabled = relevanceOption.hidden = staticOnly || !state.query;
   const hasRecommendations = filtered.some(store => recommendations.has(store.id));
   comboNote.hidden = !hasRecommendations;
-  resultsTitle.textContent = hasRecommendations ? "추천 가게" : "가게 목록";
+  resultsTitle.textContent = response ? [response.region, hasRecommendations ? "추천 가게" : "검색 결과"].filter(Boolean).join(" ")
+    : hasRecommendations ? "추천 가게" : "가게 목록";
+  sortField.options[0].textContent = response ? ({
+    total_price: "주문 합계 낮은순 (자동)", minimum_order: "최소 주문순 (자동)",
+  }[response.sort] ?? "추천순") : "등록순";
 
   const byName = (a, b) => a.name.localeCompare(b.name, "ko");
-  if (response && sortField.value === "default") filtered.sort((a, b) => a.source_position - b.source_position);
   if (sortField.value === "name") filtered.sort(byName);
   if (sortField.value === "price") filtered.sort((a, b) => lowestPrice(a) - lowestPrice(b) || byName(a, b));
   if (sortField.value === "minimum") filtered.sort((a, b) =>
@@ -345,7 +376,8 @@ async function search(scroll = false) {
   state.pending = null;
   state.response = null;
   state.error = "";
-  if (state.query && sortField.value === "default") sortField.value = "excess";
+  state.resultCategory = "";
+  if (staticOnly && state.query && sortField.value === "default") sortField.value = "excess";
   if (!state.query && ["excess", "total", "relevance"].includes(sortField.value)) sortField.value = "default";
   state.page = 1;
   tasteAnalysis.hidden = true;
@@ -361,12 +393,10 @@ async function search(scroll = false) {
   render();
   if (scroll) showResults();
   try {
-    const sorts = { total: "total_price", minimum: "minimum_order", relevance: "relevance" };
     const result = await api("/api/recommend", {
       method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
       body: JSON.stringify({
         query: state.rawQuery, region: regionField.value || null, category: categoryField.value || null,
-        sort: sorts[sortField.value] || "excess_price",
       }),
     });
     if (controller.signal.aborted) return;

@@ -162,13 +162,17 @@ def create_app(database=None, accounts_database=None):
         if query is None:
             raise InvalidInput("검색어를 입력해 주세요.")
         region = optional_text(payload.get("region"), "region")
+        if "region" not in payload:
+            account = current_account()
+            if account:
+                region = account["region"] or None
         category = optional_text(payload.get("category"), "category")
         budget = payload.get("budget")
         if budget is not None and (type(budget) is not int or not 1 <= budget <= MAX_BUDGET):
             raise InvalidInput(f"budget은 1~{MAX_BUDGET:,} 사이의 정수여야 합니다.")
-        sort = payload.get("sort", "excess_price")
-        if not isinstance(sort, str) or sort not in SORT_KEYS:
-            raise InvalidInput("sort는 total_price, minimum_order, excess_price, relevance 중 하나여야 합니다.")
+        sort = payload.get("sort")
+        if "sort" in payload and (not isinstance(sort, str) or sort not in SORT_KEYS):
+            raise InvalidInput("지원하지 않는 정렬 방식입니다.")
         return jsonify(recommend(catalog, query, region, category, budget, sort))
 
     account_api = Blueprint("account", __name__, url_prefix="/api/account")

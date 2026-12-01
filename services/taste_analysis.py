@@ -46,15 +46,24 @@ FOOD_TAGS = {
     "버섯": FoodTag("ingredients", "버섯", "버섯 표고 팽이 새송이 느타리 송이 트러플"),
     "채소": FoodTag("ingredients", "채소 야채", "채소 야채 베지 브로콜리 양배추"),
     "두부": FoodTag("ingredients", "두부", "두부"),
-    "매운맛": FoodTag("flavors", "매운맛 매운 맵게 맵고 매콤 매콤한 매콤하게 매콤하고",
-                    "매운맛 매운 매콤 화끈 청양 불닭 불닭발 매운탕 매콤함 맵닭 핵불닭 땡초 매콤달콤"),
+    "매운맛": FoodTag("flavors", "매운맛 매운 맵게 맵고 매콤 매콤한 매콤하게 매콤하고 화끈한 얼얼한 얼얼하고 자극적인",
+                    "매운맛 매운 매콤 화끈 청양 불닭 불닭발 매운탕 매콤함 맵닭 핵불닭 땡초 매콤달콤 고추장 불짬뽕"),
     "얼큰한맛": FoodTag("flavors", "얼큰 얼큰한 얼큰하게 칼칼 칼칼한",
                      "얼큰 칼칼", ("매운맛",)),
     "순한맛": FoodTag("flavors", "순한맛 순한 맵기없음",
                     "순한맛 순한 안매운 맵지않은 매운맛없음 매운맛제외 안맵 맵기없음 백짬뽕 하얀짬뽕"),
     "기름진맛": FoodTag("flavors", "기름진 기름지게 느끼한 느끼 기름진맛",
                      "기름진 느끼한 트리플치즈 버터크림", ()),
-    "담백한맛": FoodTag("flavors", "담백한 담백 담백하게", "담백 맑은 담담"),
+    "담백한맛": FoodTag("flavors", "담백한 담백 담백하게 단백한 단백하게 슴슴한 심심한 담백하고",
+                     "담백 맑은 슴슴 백숙 연두부"),
+    "시원한음식": FoodTag("categories", "차가운 시원한메뉴", "냉면 냉모밀 냉소바 물회 냉국수 콩국수 냉우동 빙수"),
+    "가벼운식사": FoodTag("categories", "가벼운식사 다이어트식", "샐러드 포케 포키 두부면 월남쌈 단백질볼"),
+    "단백질식사": FoodTag("categories", "고단백 단백질 단백질식단 단백질많은 단백질위주", "닭가슴살 닭안심 연두부 두부구이 소고기구이 연어구이 계란찜 달걀찜"),
+    "간편식": FoodTag("categories", "간편식 간편한한끼", "김밥 도시락 주먹밥 유부초밥 샌드위치 토스트 버거"),
+    "나눔메뉴": FoodTag("categories", "여럿이먹을", "족발 보쌈 전골 피자 한마리 패밀리 모둠구이 모듬구이"),
+    "부드러운음식": FoodTag("categories", "부드러운음식", "전복죽 야채죽 소고기죽 단호박죽 닭죽 순두부 연두부 계란찜 달걀찜"),
+    "든든한식사": FoodTag("categories", "든든한식사 푸짐한식사", "국밥 덮밥 비빔밥 정식 백반 도시락 돈까스 볶음밥"),
+    "바삭한음식": FoodTag("categories", "바삭한 바삭바삭한 겉바속촉", "바삭 후라이드 돈까스 돈가스 튀김 가라아게 크리스피"),
     "단맛": FoodTag("flavors", "단맛 달달한 달달 달콤한 달게 단음식", "달달 달콤 스위트 단짠 허니"),
     "짠맛": FoodTag("flavors", "짠맛 짠음식 짜게 짭짤한", "짭짤 단짠"),
     "새콤한맛": FoodTag("flavors", "새콤한 새콤 상큼한 신맛", "새콤 상큼 새콤달콤"),
@@ -154,7 +163,7 @@ MENU_PATTERN = re.compile("|".join(map(re.escape, longest_first(MENU_TAGS))))
 MILD_WORDS = re.compile(r"순한맛|순한|안매운|맵지않은|매운맛없음|매운맛제외|안맵|맵기없음|백짬뽕|하얀짬뽕")
 ADD_ON_WORDS = re.compile(
     r"^(?!.*\+).*(?:추가|토핑|소스|다대기)(?:\([^)]*\)|\[[^\]]*\])*$|"
-    r"추가(?:토핑|소스|육수|사리)|국밥다대기"
+    r"추가(?:토핑|소스|육수|사리)|국밥다대기|^(?:맛있는|서비스)?(?:국물|육수)\d*(?:ml|l|팩|컵)?$"
 )
 NEGATED_MENU_WORDS = re.compile(r"(?<=[(\[/,])[가-힣]+(?:x|×|없음|미포함)(?=[)\]/,]|$)")
 SIDE_WORDS = re.compile(
@@ -169,7 +178,7 @@ NEGATIVE_FLAVORS = (
 )
 EXCLUSION_MARKER = re.compile(
     r"빼\s*(?:고|줘|주세요)|제외(?:\s*(?:하고|해\s*줘|한|해서))?|말고|없이|없는|"
-    r"(?:(?:건|것은?|맛은?|음식은?)\s*)?싫(?:어(?:요)?|다|습니다)"
+    r"(?:(?:건|것은?|거는?|맛은?|음식은?)\s*)?(?:싫(?:어(?:요)?|고|은데|다|습니다)|못\s*먹(?:어(?:요)?|는|고|습니다)|피하고\s*싶(?:어|다|어요))"
 )
 EXCLUSION_WORD = re.compile(
     r"(?P<term>[\w]+)(?:\s+(?:들어\s*(?:간|있는)|포함된))?"
@@ -187,14 +196,15 @@ LABELED_BUDGET = re.compile(
     r"(?:\s*(?P<rule>미만|이하|이내|내로|정도|까지)(?:로)?)?"
 )
 DINE_VERB = re.compile(r"먹고\s*싶|먹을\s*수\s*있는")
+CRAVING = re.compile(r"[땡당](?:긴다|기네(?:요)?|겨(?:요)?|기는|기는데(?:요)?|긴데|길\s*때)|생각\s*나(?:는데|는|네|요|서)?")
 REQUEST_WORDS = re.compile(
     r"먹고\s*싶(?:은데(?:요)?|어요|어|다|네|은)?|먹을\s*수\s*있는|"
     r"추천\s*(?:해\s*(?:줘요|줘|주세요|주실래요)?|좀|부탁(?:해요)?)?|"
-    r"찾아\s*(?:주세요|줘)|위주로|(?<!\w)(?:예산[은는]?|최대|오늘|그냥|가급적|제발)(?!\w)"
+    r"찾아\s*(?:주세요|줘)|위주로|(?<!\w)(?:예산[은는]?|최대|오늘[은도]?|그냥|가급적|제발|뭔가)(?!\w)"
 )
 FILLER_WORDS = {
     "거", "것", "거나", "거나요", "걸로", "그리고", "근데", "랑", "로", "요", "도", "를", "을", "조금", "좀", "추천", "만", "류",
-    "요리", "요리가", "요리로", "음식", "음식이", "음식은", "음식으로", "메뉴", "메뉴를", "메뉴로", "인", "이", "가", "은", "는", "과", "와",
+    "요리", "요리가", "요리로", "음식", "음식이", "음식은", "음식을", "음식으로", "음식으로는", "메뉴", "메뉴가", "메뉴를", "메뉴로", "식사", "거로", "걸", "걸요", "인", "이", "가", "은", "는", "과", "와",
 }
 KOREAN_DIGITS = dict(zip("일이삼사오육칠팔구", range(1, 10)))
 SMALL_UNITS = {"천": 1000, "백": 100, "십": 10}
@@ -284,7 +294,10 @@ def exclusion_words(prefix):
 
 def analyze_taste(query):
     text = unicodedata.normalize("NFKC", query).casefold()
-    meal_sentence = DINE_VERB.search(text)
+    text = re.sub(r"부담\s*없이", "편안하게", text)
+    text = re.sub(r"([가-힣]{2,}?)(?:이|가|을|를)\s+(?:듬뿍\s*)?(?:올라간|들어간|들어있는|올린)", r"\1 ", text)
+    meal_sentence = DINE_VERB.search(text) or CRAVING.search(text)
+    text = CRAVING.sub(" ", text)
     limits, excluded, excluded_literals = [], [], []
 
     def take_budget(match):
@@ -328,6 +341,10 @@ def menu_tags(label, category):
     """긴 표기를 우선한다. 예를 들어 우삼겹은 삼겹살 표기로 쪼개지지 않는다."""
     scan = NEGATED_MENU_WORDS.sub("", label)
     tags = {tag: 3 for match in MENU_PATTERN.finditer(scan) for tag in MENU_TAGS[match[0]]}
+    # 한 표기에 여러 음식 특성이 겹칠 수 있다. 긴 메뉴명 매칭과 별도로 읽는다.
+    for tag in ("시원한음식", "가벼운식사", "단백질식사", "든든한식사", "바삭한음식", "간편식", "나눔메뉴", "부드러운음식"):
+        if any(word in scan for word in FOOD_TAGS[tag].menu_words.split()):
+            tags.setdefault(tag, 2)
     if label == "회":
         tags["회"] = 3
     pending = list(tags)
@@ -340,18 +357,25 @@ def menu_tags(label, category):
         for flavor in ("매운맛", "얼큰한맛"):
             if tags.get(flavor, 0) < 3:
                 tags.pop(flavor, None)
+    plain_soup = re.search(r"국밥|순[대댓]국|곰탕|설렁탕|미역국|갈비탕|삼계탕|만[둣두]국|떡국|사골칼국수", scan)
+    if plain_soup and "매운맛" not in tags and not re.search(r"얼큰|매콤|고추|김치|불맛|마라|크림|국밥보다|밀키트", scan):
+        tags.setdefault("담백한맛", 2)
+        tags.setdefault("국물", 2)
+    if "구이" in tags and "생선" in tags and "매운맛" not in tags and not re.search(r"양념|고추|치즈|버터|마요", scan):
+        tags.setdefault("담백한맛", 2)
     if category in CATEGORY_TAGS:
         tags.setdefault(CATEGORY_TAGS[category], 1)
     return tags
 
 
 class MenuMatcher:
-    def __init__(self, taste, broad):
+    def __init__(self, taste, broad, related_menus=None):
         self.taste = taste
         self.literal = normalize(taste.literal)
         self.exclusions = tuple(normalize(word) for word in taste.excluded_literals)
         self.direct = tuple((normalize(phrase), phrase) for phrase in taste.direct_phrases)
         self.broad = broad
+        self.related_menus = related_menus or {}
         self.weights = {tag: FIELD_WEIGHTS[FOOD_TAGS[tag].field] for tag in taste.preferred}
         self.total_weight = sum(self.weights.values()) + (4 if self.literal else 0)
 
@@ -369,9 +393,14 @@ class MenuMatcher:
         earned = sum(self.weights[tag] * tags[tag] for tag in matched)
         matched_weight = sum(self.weights[tag] for tag in matched)
         literal_match = self.literal and self.literal in label
+        semantic_score = self.related_menus.get(name, 0)
         if literal_match:
             matched += (self.taste.literal,)
             earned += 12
+            matched_weight += 4
+        elif semantic_score and not add_on and not SIDE_WORDS.search(label):
+            matched += (self.taste.literal,)
+            earned += round(12 * semantic_score)
             matched_weight += 4
         denominator = 3 * self.total_weight
         core = matched_weight == self.total_weight

@@ -395,6 +395,29 @@ h1, h2, h3, p, dl, dd { margin: 0; }
 
 .pagination:empty { display: none; }
 
+.result-categories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 4px 0 14px;
+}
+.result-categories[hidden] { display: none; }
+.result-categories button {
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 5px 1px;
+  font: inherit;
+  font-size: .85rem;
+}
+.result-categories button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--ink);
+  font-weight: 650;
+}
+
 .details, .close {
   min-height: 34px;
   padding: 4px 10px;

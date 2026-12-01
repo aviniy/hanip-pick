@@ -11,10 +11,10 @@
   <meta name="description" content="배달 메뉴와 가게별 최소 주문금액을 비교합니다.">
   <meta name="theme-color" content="#ffffff">
   <title>한입픽 · 음식점 메뉴와 배달 최소 주문 금액</title>
-  <link rel="stylesheet" href="style.css?v=accounts-7">
+  <link rel="stylesheet" href="style.css?v=regional-search-1">
   <script defer src="catalog.js?v=combos-1"></script>
   <script defer src="account.js?v=1"></script>
-  <script defer src="app.js?v=accounts-7"></script>
+  <script defer src="app.js?v=regional-search-1"></script>
 </head>
 <body>
 <header class="topbar">
@@ -41,12 +41,12 @@
     <form id="search-form" role="search">
       <div class="search-controls">
         <label class="sr-only" for="query">메뉴 또는 가게 검색</label>
-        <input id="query" type="search" placeholder="예: 안 매운 치킨" maxlength="100" autocomplete="off">
+        <input id="query" type="search" placeholder="비 오는 날 뜨끈한 거 먹고 싶어" maxlength="100" autocomplete="off">
         <button class="primary" type="submit">검색</button>
       </div>
       <div class="filters">
         <div class="filter-field">
-          <label for="region">지역</label>
+          <label for="region">기본 지역</label>
           <div class="select-wrap"><select id="region"><option value="">전체 지역</option></select></div>
         </div>
         <div class="filter-field">
@@ -71,10 +71,11 @@
         <option value="price">메뉴 가격순</option>
         <option value="minimum">최소 주문순</option>
         <option value="excess" hidden disabled>초과금액순</option>
-        <option value="total" hidden disabled>합계 낮은순</option>
+        <option value="total" hidden disabled>주문 합계 낮은순</option>
         <option value="relevance" hidden disabled>취향 일치순</option>
       </select></label>
     </div>
+    <nav id="result-categories" class="result-categories" aria-label="추천 음식 종류" hidden></nav>
     <p id="combo-note" class="combo-note" hidden>배달비·할인·유료 옵션 제외</p>
     <div id="list-head" class="list-head" aria-hidden="true" hidden>
       <span>가게</span><span>메뉴</span><span>주문금액</span>

@@ -4,7 +4,7 @@
   "functions": {
     "app.py": {
       "maxDuration": 60,
-      "includeFiles": "{dist/**,data/restaurants.sqlite3}"
+      "includeFiles": "{dist/**,data/restaurants.sqlite3,models/ko-food/**}"
     }
   }
 }
