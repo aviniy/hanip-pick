@@ -66,16 +66,34 @@ def test_semantic_menu_neighbors_and_exclusions():
     assert search_context("대구탕 먹고 싶어")[1] is None
 
 
-def test_selected_aroma_and_flavor_rank_only_eligible_orders(client):
+def test_saved_tastes_rank_home_and_leave_explicit_search_alone(client):
     choices = {"aroma": ["마늘향"], "flavor": ["매콤한 맛"]}
+    queries = ["싼거", "뭐 먹지", "매운 거는 못 먹어. 돈까스 추천"]
+    guest = {q: client.post("/api/recommend", json={"region": "부산", "query": q}).json for q in queries}
     token = client.get("/api/account").json["csrf_token"]
     assert client.post("/api/account/signup", headers={"X-CSRF-Token": token}, json={
         "username": "aroma_test", "password": "test-only-password", "choices": choices, "region": "부산",
+        "preference": "돈까스",
     }).status_code == 201
-    data = client.post("/api/recommend", json={"query": "뭐 먹지"}).json
+    feed = client.get("/api/feed")
+    assert feed.cache_control.no_store and "Cookie" in feed.vary
+    data = feed.json
+    assert data["view"] == "feed" and data["region"] == "부산"
     assert data["results"][0]["matched_choices"]
     assert any("마늘향" in z["matched_choices"] for z in data["results"])
-    specific = client.post("/api/recommend", json={"query": "매운 거는 못 먹어. 돈까스 추천"}).json
-    assert specific["results"]
-    assert all("매콤한 맛" not in z["matched_choices"] for z in specific["results"])
-    assert all(any(m["is_preferred"] and "돈가스" in m["matched_preferences"] for m in z["menus"]) for z in specific["results"])
+    scores = [r["match_score"] for r in data["results"]]
+    assert scores == sorted(scores, reverse=True) and scores[0] > scores[-1]
+    assert all(client.post("/api/recommend", json={"query": q}).json == guest[q] for q in queries)
+    assert all(guest[q]["results"] for q in queries)
+    assert all(not r["matched_choices"] for q in queries for r in guest[q]["results"])
+    token = client.get("/api/account").json["csrf_token"]
+    assert client.put("/api/account/preferences", headers={"X-CSRF-Token": token}, json={
+        "region": "충북", "choices": {}, "preference": "김치찌개",
+    }).status_code == 200
+    edited = client.get("/api/feed", query_string={"category": "한식"}).json
+    assert edited["region"] == "충북"
+    assert edited["results"][0]["matched_choices"]
+    assert all(r["restaurant"]["category"] == "한식" for r in edited["results"])
+    client.post("/api/account/logout", json={}, headers={"X-CSRF-Token": token})
+    public = client.get("/api/feed", query_string={"region": "충북"}).json
+    assert all(not r["matched_choices"] for r in public["results"] + public["unavailable"])

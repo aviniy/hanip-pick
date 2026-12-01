@@ -34,6 +34,8 @@ function won(amount) {
 const categories = [...new Set(stores.map(store => store.category))]
   .sort((a, b) => a.localeCompare(b, "ko"));
 const state = { query: "", rawQuery: "", page: 1, resultCategory: "", response: null, pending: null, error: "" };
+let activeAccount = null;
+let regionPicked = false;
 for (const region of regions) regionField.add(new Option(region, region));
 for (const category of categories) categoryField.add(new Option(category, category));
 
@@ -186,7 +188,7 @@ const unavailableReasons = {
   no_combination: "조건을 충족하는 주문 조합 없음",
 };
 
-function storeRow(store, recommendation, status) {
+function storeRow(store, recommendation, unavailable) {
   const article = element("article", "store-row");
   const heading = element("header", "store-heading");
   heading.append(element("h3", "", store.name), element("p", "store-category", store.category));
@@ -207,7 +209,10 @@ function storeRow(store, recommendation, status) {
     for (const menu of displayedMenus.slice(0, 2)) preview.append(menuRow(menu, matchesMenu(menu)));
     if (!displayedMenus.length) preview.append(element("li", "menu-note", "등록된 메뉴 없음"));
     menu.append(preview);
-    const reason = unavailableReasons[status] ?? (store.minimum === null ? ""
+    if (unavailable?.matched_choices?.length) {
+      menu.append(element("p", "menu-note", `내 취향 · ${unavailable.matched_choices.join(", ")}`));
+    }
+    const reason = unavailableReasons[unavailable?.status] ?? (store.minimum === null ? ""
       : matchedMenus.length ? unavailableReasons.price_unknown : unavailableReasons.name_match);
     if (state.query && reason) menu.append(element("p", "menu-note", reason));
   }
@@ -271,21 +276,26 @@ function renderCategories(orders) {
 
 function render() {
   const response = state.response;
+  const home = response?.view === "feed";
   const recommendations = new Map(response?.results.map(choice => [choice.restaurant_id, choice]));
-  const statuses = new Map(response?.unavailable.map(({ restaurant, status }) => [restaurant.id, status]));
+  const statuses = new Map(response?.unavailable.map(entry => [entry.restaurant.id, entry]));
   const matching = response ? [
     ...response.results.map(choice => choice.restaurant),
     ...response.unavailable.map(choice => choice.restaurant),
   ] : stores.filter(store => {
-    if (!staticOnly && state.query) return false;
+    if (!staticOnly && (state.query || state.pending)) return false;
     if (regionField.value && store.region !== regionField.value) return false;
     if (categoryField.value && store.category !== categoryField.value) return false;
     return !state.query || normalize(store.name).includes(state.query) ||
       store.menus.some(matchesMenu);
   });
+  if (home) {
+    const score = store => recommendations.get(store.id)?.match_score ?? statuses.get(store.id)?.matched_choices.length ?? 0;
+    matching.sort((a, b) => score(b) - score(a));
+  }
   const withDelivery = matching.filter(store => store.minimum !== null);
   deliveryCount.textContent = `${withDelivery.length}곳`;
-  renderCategories(response?.results ?? []);
+  renderCategories(home ? [] : response?.results ?? []);
   const available = deliveryFilter.checked ? withDelivery : matching;
   const filtered = state.resultCategory ? available.filter(store => store.category === state.resultCategory) : available;
   if (staticOnly && state.query) {
@@ -299,7 +309,8 @@ function render() {
   relevanceOption.disabled = relevanceOption.hidden = staticOnly || !state.query;
   const hasRecommendations = filtered.some(store => recommendations.has(store.id));
   comboNote.hidden = !hasRecommendations;
-  resultsTitle.textContent = response ? [response.region, hasRecommendations ? "추천 가게" : "검색 결과"].filter(Boolean).join(" ")
+  resultsTitle.textContent = home ? [response.region, "내 취향 추천"].filter(Boolean).join(" ")
+    : response ? [response.region, "검색 결과"].filter(Boolean).join(" ")
     : hasRecommendations ? "추천 가게" : "가게 목록";
   sortField.options[0].textContent = response ? ({
     total_price: "주문 합계 낮은순 (자동)", minimum_order: "최소 주문순 (자동)",
@@ -331,7 +342,7 @@ function render() {
   listHead.hidden = !filtered.length;
   const recommendedCount = filtered.filter(store => recommendations.has(store.id)).length;
   if (state.pending) {
-    summary.textContent = "검색 중";
+    summary.textContent = state.query ? "검색 중" : "추천 불러오는 중";
   } else if (state.error) {
     summary.textContent = state.error;
   } else {
@@ -342,7 +353,8 @@ function render() {
     storeRow(store, recommendations.get(store.id), statuses.get(store.id))));
   if (!filtered.length && !state.pending && !state.error) {
     const empty = element("p", "empty");
-    empty.append(element("strong", "", "검색 결과 없음"), document.createTextNode("검색어나 지역을 바꿔 보세요."));
+    empty.append(element("strong", "", state.query ? "검색 결과 없음" : "표시할 가게 없음"),
+      document.createTextNode(state.query ? "검색어나 지역을 바꿔 보세요." : "지역이나 음식 종류를 바꿔 보세요."));
     grid.append(empty);
   }
 
@@ -370,6 +382,8 @@ function showAnalysis(response) {
   const labels = Object.entries(keys).filter(([key]) => response.analysis[key]?.length)
     .map(([key, label]) => `${label} ${response.analysis[key].join(", ")}`);
   if (response.budget !== null) labels.push(`예산 ${won(response.budget)}`);
+  if (response.sort === "total_price") labels.push("주문 합계 낮은순");
+  if (response.sort === "minimum_order") labels.push("최소 주문금액 낮은순");
   tasteAnalysis.textContent = labels.join(" · ");
   tasteAnalysis.hidden = !labels.length;
 }
@@ -385,7 +399,8 @@ async function search(scroll = false) {
   state.page = 1;
   tasteAnalysis.hidden = true;
   searchFeedback();
-  if (!state.query || staticOnly) {
+  const home = !state.query && Boolean(activeAccount?.choices || activeAccount?.preference);
+  if ((!state.query && !home) || staticOnly) {
     render();
     if (scroll && state.query) showResults();
     return;
@@ -396,21 +411,25 @@ async function search(scroll = false) {
   render();
   if (scroll) showResults();
   try {
-    const result = await api("/api/recommend", {
+    const filters = { region: regionField.value, category: categoryField.value };
+    const result = home ? await api(`/api/feed?${new URLSearchParams(filters)}`, {
+      signal: controller.signal, cache: "no-store",
+    }) : await api("/api/recommend", {
       method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
       body: JSON.stringify({
-        query: state.rawQuery, region: regionField.value || null, category: categoryField.value || null,
+        query: state.rawQuery, ...filters,
       }),
     });
     if (controller.signal.aborted) return;
     state.response = result;
+    if (home) return;
     showAnalysis(result);
     const exclusion = ["excluded_ingredients", "excluded_flavors", "excluded_menus"]
       .some(key => result.analysis[key]?.length);
     if (exclusion) searchFeedback("제외 조건은 메뉴명과 분류를 기준으로 적용됩니다.");
   } catch {
     if (controller.signal.aborted) return;
-    state.error = "추천 결과를 불러오지 못했어요. 잠시 후 다시 검색해 주세요.";
+    state.error = home ? "취향 추천을 불러오지 못했어요." : "검색 결과를 불러오지 못했어요. 잠시 후 다시 검색해 주세요.";
   } finally {
     if (!controller.signal.aborted) {
       state.pending = null;
@@ -430,7 +449,11 @@ searchField.addEventListener("input", () => {
   state.rawQuery = state.query = "";
   search();
 });
-for (const field of [regionField, categoryField]) field.addEventListener("change", () => search());
+regionField.addEventListener("change", () => {
+  regionPicked = true;
+  search();
+});
+categoryField.addEventListener("change", () => search());
 for (const field of [deliveryFilter, sortField]) {
   field.addEventListener("change", () => {
     state.page = 1;
@@ -443,12 +466,14 @@ dialog.addEventListener("click", (event) => {
 dialog.addEventListener("close", () => detailRequest?.abort());
 
 function applyAccount(account) {
-  searchField.value = account?.preference || (account?.choices ? "뭐 먹지" : "");
-  const region = account?.region ?? "";
-  regionField.value = [...regionField.options].some(option => option.value === region) ? region : "";
-  state.rawQuery = searchField.value.trim();
-  state.query = normalize(state.rawQuery);
-  search();
+  const previousRegion = regionField.value;
+  const changedDefault = account && activeAccount?.username === account.username && activeAccount.region !== account.region;
+  activeAccount = account;
+  if (!regionPicked || changedDefault) {
+    regionField.value = account?.region || "";
+    regionPicked = false;
+  }
+  if (!state.query || regionField.value !== previousRegion) search();
 }
 
 const accounts = installAccounts(regions, applyAccount, api);

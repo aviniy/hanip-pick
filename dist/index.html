@@ -13,8 +13,8 @@
   <title>한입픽 · 음식점 메뉴와 배달 최소 주문 금액</title>
   <link rel="stylesheet" href="style.css?v=taste-options-1">
   <script defer src="catalog.js?v=combos-1"></script>
-  <script defer src="account.js?v=taste-options-1"></script>
-  <script defer src="app.js?v=taste-options-1"></script>
+  <script defer src="account.js?v=preference-feed-1"></script>
+  <script defer src="app.js?v=preference-feed-1"></script>
 </head>
 <body>
 <header class="topbar">
@@ -72,7 +72,7 @@
         <option value="minimum">최소 주문순</option>
         <option value="excess" hidden disabled>초과금액순</option>
         <option value="total" hidden disabled>주문 합계 낮은순</option>
-        <option value="relevance" hidden disabled>취향 일치순</option>
+        <option value="relevance" hidden disabled>검색 조건 일치순</option>
       </select></label>
     </div>
     <nav id="result-categories" class="result-categories" aria-label="추천 음식 종류" hidden></nav>
@@ -135,7 +135,7 @@
       <label for="signup-region">기본 지역</label>
       <div class="select-wrap"><select id="signup-region" name="region"></select></div>
     </div>
-    <p class="choice-hint">좋아하는 항목을 골라 주세요. 여러 개 선택하거나 건너뛸 수 있어요.</p>
+    <p class="choice-hint">좋아하는 항목을 고르면 첫 화면에서 어울리는 메뉴를 먼저 보여드려요. 여러 개 선택하거나 건너뛸 수 있어요.</p>
     <div class="taste-groups"></div>
     <div id="saved-preferences" class="account-field" hidden>
       <label for="saved-profile-choice">이 브라우저에 저장한 취향과 지역</label>
@@ -153,15 +153,15 @@
   <form id="settings-form" class="account-form" method="post">
     <div class="taste-groups"></div>
     <div class="account-field">
-      <label for="account-preference">자주 쓰는 검색어</label>
-      <textarea id="account-preference" name="preference" rows="2" maxlength="100" placeholder="예: 안 매운 치킨, 만 원 이하"></textarea>
+      <label for="account-preference">그 밖에 좋아하는 메뉴</label>
+      <textarea id="account-preference" name="preference" rows="2" maxlength="100" placeholder="예: 들깨칼국수"></textarea>
     </div>
     <div class="account-field">
       <label for="account-region">지역</label>
       <div class="select-wrap"><select id="account-region" name="region"></select></div>
     </div>
     <p id="settings-message" class="account-message" role="status" hidden></p>
-    <button class="account-submit" type="submit">저장하고 검색</button>
+    <button class="account-submit" type="submit">저장</button>
   </form>
 </dialog>
 <noscript><p class="wrap noscript">가게와 메뉴를 조회하려면 브라우저에서 JavaScript를 켜 주세요.</p></noscript>

@@ -77,3 +77,26 @@ def test_no_unrelated_substitute_and_multiple_exclusions(tmp_path):
     assert data["results"]
     for order in data["results"]:
         assert not any(re.search("새우|쉬림프|오징어|한치|진미채", line["name"]) for line in order["menus"])
+
+
+def test_chungbuk_cheap_orders_use_totals_and_include_food(tmp_path):
+    client = create_app(accounts_database=tmp_path / "accounts.sqlite3").test_client()
+    for query in ("싼거", "싼 거 뭐 있어?", "가격 싼걸로", "가성비 괜찮은거", "싸게 먹고 싶어",
+                  "저렴한 거 없나요?", "돈 별로 없는데 한 끼 추천해줘", "싸고 맛있는 거"):
+        data = client.post("/api/recommend", json={"region": "충북", "query": query}).json
+        assert data["sort"] == "total_price" and not data["analysis"]["preferred_menus"], query
+        orders = data["results"]
+        totals = [o["total_price"] for o in orders]
+        assert totals and totals == sorted(totals), query
+        for order in orders:
+            assert order["restaurant"]["region"] == "충북"
+            assert order["minimum_order"] <= order["total_price"] == sum(m["subtotal"] for m in order["menus"])
+        stew = next(o for o in orders if o["restaurant_name"] == "찌개대장")
+        assert any("찌개" in m["name"] for m in stew["menus"] if m["is_preferred"])
+
+    pizza = client.post("/api/recommend", json={"region": "충북", "query": "피자 싼거"}).json
+    assert pizza["results"] and pizza["sort"] == "total_price"
+    for order in pizza["results"]:
+        assert all("피자" in m["name"] for m in order["menus"] if m["is_preferred"])
+    for query in ("비싼거", "싼거 말고 피자"):
+        assert client.post("/api/recommend", json={"region": "충북", "query": query}).json["sort"] == "recommended"

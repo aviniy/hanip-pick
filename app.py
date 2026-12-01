@@ -164,8 +164,7 @@ def create_app(database=None, accounts_database=None):
         if query is None:
             raise InvalidInput("검색어를 입력해 주세요.")
         region = optional_text(payload.get("region"), "region")
-        account = current_account()
-        if "region" not in payload and account:
+        if "region" not in payload and (account := current_account()):
             region = account["region"] or None
         category = optional_text(payload.get("category"), "category")
         budget = payload.get("budget")
@@ -174,9 +173,22 @@ def create_app(database=None, accounts_database=None):
         sort = payload.get("sort")
         if "sort" in payload and (not isinstance(sort, str) or sort not in SORT_KEYS):
             raise InvalidInput("지원하지 않는 정렬 방식입니다.")
-        choices = json.loads(account["taste_choices"]) if account else {}
-        response = jsonify(recommend(catalog, query, region, category, budget, sort, choices))
+        response = jsonify(recommend(catalog, query, region, category, budget, sort))
         response.cache_control.no_store = True
+        return response
+
+    @app.get("/api/feed")
+    def preference_feed():
+        account = current_account()
+        region = optional_text(request.args.get("region", account["region"] if account else None), "region")
+        category = optional_text(request.args.get("category"), "category")
+        response = jsonify(recommend(
+            catalog, None, region, category,
+            choices=json.loads(account["taste_choices"]) if account else {},
+            preference=account["preference"] if account else "",
+        ))
+        response.cache_control.no_store = True
+        response.vary.add("Cookie")
         return response
 
     account_api = Blueprint("account", __name__, url_prefix="/api/account")

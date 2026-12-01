@@ -73,6 +73,7 @@ function installAccounts(regions, onApply, request) {
   async function load() {
     try {
       acceptSession(await request("/api/account"));
+      if (signup.open) showChoices(signupForm);
       if (current) onApply(current);
     } catch (error) {
       if (!error.missingEndpoint && !(error instanceof SyntaxError)) {
@@ -127,7 +128,7 @@ function installAccounts(regions, onApply, request) {
     regionField.value = availableRegions.has(current.region) ? current.region : "";
     showMessage(document.querySelector("#settings-message"));
     settings.showModal();
-    preferenceField.focus();
+    (settingsForm.querySelector('input[type="checkbox"]') ?? regionField).focus();
   }
 
   async function changeAccount(path, method, values, message, button, after) {
