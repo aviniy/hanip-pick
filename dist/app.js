@@ -97,6 +97,7 @@ function fillDetails(store, preferred, menuError = "") {
     info.append(phone);
   }
   info.append(element("p", store.delivery ? "minimum verified" : "", minimumLabel(store)));
+  if (!staticOnly && store.menus.length) info.append(delivery.orderButton(store));
   if (store.id.startsWith("chungbuk-goodprice-")) {
     const source = element("a", "", "메뉴 가격 출처 · 충청북도 착한가격업소 (2026. 9.)");
     source.href = "https://www.data.go.kr/data/15083301/fileData.do";
@@ -175,6 +176,7 @@ function priceColumn(store, recommendation) {
     const total = recommendation.total_price ?? recommendation.total;
     const excess = recommendation.excess_price ?? recommendation.excess;
     prices.push(["합계", won(total), "total-price"], ["초과", excess ? `+${won(excess)}` : "0원", ""]);
+    if (state.response?.people > 1) prices.push(["1인당 약", won(recommendation.per_person), ""]);
   }
   const totals = element("dl", recommendation ? "store-prices combo-totals" : "store-prices");
   for (const [label, value, style] of prices) {
@@ -198,6 +200,7 @@ function storeRow(store, recommendation, unavailable) {
   const heading = element("header", "store-heading");
   heading.append(element("h3", "", store.name), element("p", "store-category", store.category));
   if (store.address) heading.append(element("p", "address", store.address));
+  if (!staticOnly) heading.append(delivery.storeActions(store, recommendation, !state.query));
   const menu = element("div", "store-menu");
   if (recommendation) {
     menu.append(recommendationMenus(recommendation, store));
@@ -397,6 +400,9 @@ function showAnalysis(response) {
   const labels = Object.entries(keys).filter(([key]) => response.analysis[key]?.length)
     .map(([key, label]) => `${label} ${response.analysis[key].join(", ")}`);
   if (response.budget !== null) labels.push(`예산 ${won(response.budget)}`);
+  if (response.people > 1 || response.per_person_budget !== null && response.per_person_budget !== undefined) {
+    labels.push(`${response.people}명` + (response.per_person_budget != null ? ` · 1인 예산 ${won(response.per_person_budget)}` : ""));
+  }
   if (response.sort === "total_price") labels.push(response.results.length ? "주문 합계 낮은순" : "메뉴 가격 낮은순");
   if (response.sort === "minimum_order") labels.push("최소 주문금액 낮은순");
   tasteAnalysis.textContent = labels.join(" · ");
@@ -414,7 +420,7 @@ async function search(scroll = false) {
   state.page = 1;
   tasteAnalysis.hidden = true;
   searchFeedback();
-  const home = !state.query && Boolean(activeAccount?.choices || activeAccount?.preference);
+  const home = !state.query && Boolean(activeAccount?.choices || activeAccount?.preference || delivery.hasPasses());
   if ((!state.query && !home) || staticOnly) {
     render();
     if (scroll && state.query) showResults();
@@ -442,9 +448,9 @@ async function search(scroll = false) {
     const exclusion = ["excluded_ingredients", "excluded_flavors", "excluded_menus"]
       .some(key => result.analysis[key]?.length);
     if (exclusion) searchFeedback("제외 조건은 메뉴명과 분류를 기준으로 적용됩니다.");
-  } catch {
+  } catch (error) {
     if (controller.signal.aborted) return;
-    state.error = home ? "취향 추천을 불러오지 못했어요." : "검색 결과를 불러오지 못했어요. 잠시 후 다시 검색해 주세요.";
+    state.error = error.status === 400 ? error.message : home ? "취향 추천을 불러오지 못했어요." : "검색 결과를 불러오지 못했어요. 잠시 후 다시 검색해 주세요.";
   } finally {
     if (!controller.signal.aborted) {
       state.pending = null;
@@ -458,6 +464,12 @@ document.querySelector("#search-form").addEventListener("submit", (event) => {
   state.rawQuery = searchField.value.trim();
   state.query = normalize(state.rawQuery);
   search(true);
+});
+const groupExample = document.querySelector("#group-example");
+groupExample.hidden = staticOnly;
+groupExample.addEventListener("click", () => {
+  searchField.value = groupExample.textContent;
+  document.querySelector("#search-form").requestSubmit();
 });
 searchField.addEventListener("input", () => {
   if (searchField.value.trim()) return;
@@ -484,14 +496,21 @@ function applyAccount(account) {
   const previousRegion = regionField.value;
   const changedDefault = account && activeAccount?.username === account.username && activeAccount.region !== account.region;
   activeAccount = account;
+  delivery.setAccount(account);
   if (!regionPicked || changedDefault) {
     regionField.value = account?.region || "";
     regionPicked = false;
   }
   if (!state.query || regionField.value !== previousRegion) search();
+  else render();
 }
 
 const accounts = installAccounts(regions, applyAccount, api);
+const delivery = installDelivery({
+  accounts, api, element, won, render, stores: () => stores,
+  refreshFeed: () => { if (!state.query) search(); },
+  enabled: !staticOnly,
+});
 render();
 
 async function loadCatalog() {

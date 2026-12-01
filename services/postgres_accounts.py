@@ -1,4 +1,5 @@
 import certifi
+from contextlib import closing
 import psycopg
 from psycopg.rows import dict_row
 
@@ -10,9 +11,8 @@ class PostgresAccounts(AccountStore):
         super().__init__()
         self.url = url
 
-    def fetch_one(self, sql, parameters):
-        with psycopg.connect(
+    def connect(self):
+        return closing(psycopg.connect(
             self.url, connect_timeout=10, row_factory=dict_row,
             sslmode="verify-full", sslrootcert=certifi.where(),
-        ) as db:
-            return db.execute(sql, parameters).fetchone()
+        ))

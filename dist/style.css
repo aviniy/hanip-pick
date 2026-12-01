@@ -533,6 +533,39 @@ dialog::backdrop { background: #20272373; }
 }
 .noscript { padding-bottom: 14px; color: var(--muted); font-size: .875rem; }
 
+.activity-nav { display: flex; gap: 18px; align-items: center; padding-block: 8px 10px; border-top: 1px solid var(--line); }
+.activity-nav[hidden], .delivery-footer[hidden], .pass-list[hidden] { display: none; }
+.activity-nav button, .text-action, .favorite-button, .order-action, .address-link {
+  border: 0; background: transparent; color: var(--accent); padding: 3px 0; font-size: .8125rem;
+}
+.activity-nav button:first-child { margin-right: auto; font-weight: 650; }
+.activity-nav button:hover, .text-action:hover, .address-link:hover, .order-action:hover { text-decoration: underline; }
+.store-actions, .pass-list { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 10px; margin-top: 7px; }
+.store-actions .text-action, .quiet, #group-example { color: var(--muted); font-size: .8125rem; }
+#group-example { margin-top: 7px; text-decoration: underline; text-underline-offset: 3px; }
+.favorite-button[aria-pressed=true], .order-action { font-weight: 700; }
+.pass-list { font-size: .8125rem; }
+.pass-chip { color: var(--ink); background: var(--tint); border: 1px solid var(--line); border-radius: 3px; max-width: 100%; overflow-wrap: anywhere; }
+.delivery-body { padding: 15px 18px; }
+.delivery-body h3 { margin: 0; font-size: 1.05rem; }
+.saved-row + .saved-row, .receipt + .receipt { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+.saved-row button + button { margin-left: 14px; }
+.order-menus { margin-top: 10px; }
+.order-menu { display: grid; grid-template-columns: minmax(0, 1fr) 32px 22px 32px; gap: 5px; align-items: center; border-top: 1px solid var(--line); padding: 8px 0; }
+.order-menu small { display: block; }
+.order-menu output { text-align: center; font-variant-numeric: tabular-nums; }
+.step { min-height: 32px; background: var(--paper); border: 1px solid var(--field); border-radius: 4px; color: var(--accent); }
+.delivery-footer { position: sticky; bottom: 0; display: grid; gap: 4px; padding: 10px 18px; border-top: 1px solid var(--line); background: var(--paper); }
+.address-link { justify-self: start; text-align: left; overflow-wrap: anywhere; }
+.basket-review { max-height: 100px; overflow: auto; font-size: .8125rem; }
+.basket-review summary { cursor: pointer; font-weight: 650; }
+.delivery-progress { display: flex; gap: 3px; list-style: none; padding: 0; margin: 10px 0; }
+.delivery-progress li { flex: 1; padding-top: 4px; border-top: 3px solid var(--line); color: var(--muted); font-size: .75rem; }
+.delivery-progress .done { border-color: var(--accent); }
+.delivery-progress [aria-current] { font-weight: 700; color: var(--accent); }
+.receipt, .order-menu { overflow-wrap: anywhere; }
+#delivery-message { padding: 7px 18px; }
+
 .sr-only {
   position: absolute;
   width: 1px;

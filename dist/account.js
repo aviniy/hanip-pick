@@ -219,5 +219,11 @@ function installAccounts(regions, onApply, request) {
   });
 
   setRegions(regions);
-  return { load, setRegions };
+  function write(path, values, method = "PUT") {
+    return request("/api/account/" + path, {
+      method, headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+      body: JSON.stringify(values), cache: "no-store",
+    });
+  }
+  return { load, setRegions, openLogin, write };
 }

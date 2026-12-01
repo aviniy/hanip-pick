@@ -6,7 +6,7 @@ from recommend_combinations import best_order, valid_order_price
 from services.database_service import restaurant_summary
 from services.food_preferences import matched_choices
 from services.semantic_search import closest_intent, embedding, similar_menus
-from services.taste_analysis import MenuMatcher, analyze_taste, normalize
+from services.taste_analysis import AMOUNT, FOOD_TAGS, MAX_BUDGET, MenuMatcher, analyze_taste, menu_tags, money_amount, normalize
 
 
 SORT_KEYS = {
@@ -62,16 +62,49 @@ def menu_is_orderable(menu):
     return valid_order_price(menu["label"], menu["price"], menu["lowest"])
 
 
-def recommend(catalog, query, region=None, category=None, budget=None, sort=None, *, choices=None, preference=""):
+PARTY = re.compile(r"(?<![가-힣\d])(?:(?:친구(?:랑|와)|우리)\s*)?(?:(둘|셋|넷)(?:이서|이)|([한두세네]|\d+)\s*(?:명|인|사람)(?:이서|이랑|이|용)?)(?=$|[\s,.!?])")
+PER_PERSON = re.compile(rf"(?:1?\s*인당|한\s*(?:명|사람)당|각자|각각)\s*(?:예산[은는]?\s*)?(?P<amount>{AMOUNT})(?![\d천백십만,.])\s*원?\s*(?:씩)?\s*(?P<rule>미만|이하|이내|까지|안으로|정도)?")
+EACH_AMOUNT = re.compile(rf"(?<![가-힣\d])(?P<amount>{AMOUNT})\s*원씩\s*(?P<rule>미만|이하|이내|까지)?")
+
+
+def group_request(query):
+    per_person = PER_PERSON.search(query) or EACH_AMOUNT.search(query)
+    per_budget = None
+    if per_person:
+        per_budget = max(0, int(money_amount(per_person["amount"])) - (per_person["rule"] == "미만"))
+        query = query[:per_person.start()] + " " + query[per_person.end():]
+    party = PARTY.search(query)
+    people = 1
+    if party:
+        word = party[1] or party[2]
+        people = int(word) if word.isdecimal() else {"한": 1, "두": 2, "둘": 2, "세": 3, "셋": 3, "네": 4, "넷": 4}[word]
+        if not 1 <= people <= 6:
+            raise ValueError("함께 먹을 인원은 1~6명으로 입력해 주세요.")
+        query = query[:party.start()] + " " + query[party.end():]
+    return query.strip(), people, per_budget
+
+
+def dish_group(label, category):
+    tags = menu_tags(normalize(label), category)
+    dishes = [tag for tag in tags if FOOD_TAGS[tag].field == "menus"]
+    if not dishes:
+        return label
+    parents = {parent for tag in dishes for parent in FOOD_TAGS[tag].related if parent in dishes}
+    return max((tag for tag in dishes if tag in parents), key=tags.get, default=max(dishes, key=tags.get))
+
+
+def recommend(catalog, query, region=None, category=None, budget=None, sort=None, *, choices=None, preference="", passes=()):
     home = query is None
     food_query, named_region, price_sort = search_context(query or "")
+    food_query, people, per_budget = group_request(food_query)
     region = named_region or region
     sort = sort or price_sort or "recommended"
     stores = catalog.restaurants(region, category)
     taste = analyze_taste(ANY_MEAL.sub(" ", food_query))
     single_main = bool(SINGLE_MAIN.search(food_query))
-    cap = min((value for value in (budget, taste.budget) if value is not None), default=None)
-    broad = home or cap is not None or bool(taste.excluded or taste.excluded_literals or price_sort or named_region or ANY_MEAL.search(food_query))
+    group_cap = min(MAX_BUDGET, per_budget * people) if per_budget is not None else None
+    cap = min((value for value in (budget, taste.budget, group_cap) if value is not None), default=None)
+    broad = home or people > 1 or cap is not None or bool(taste.excluded or taste.excluded_literals or price_sort or named_region or ANY_MEAL.search(food_query))
     related = {}
     context = taste.literal
     if taste.literal:
@@ -98,6 +131,9 @@ def recommend(catalog, query, region=None, category=None, budget=None, sort=None
         selected, matched = {}, []
         profile_hits = {}
         for menu in store["menus"]:
+            if home and passes and (menu["label"] in passes or
+                    not passes.isdisjoint(menu_tags(normalize(menu["label"]), store["category"]))):
+                continue
             rating = matcher.rate(menu["label"], store["category"])
             if rating is None:
                 continue
@@ -130,9 +166,11 @@ def recommend(catalog, query, region=None, category=None, budget=None, sort=None
         order = best_order(
             [(menu_id, menu["lowest"], score + len(profile_hits.get(menu_id, ())), menu_id in core_ids)
              for menu_id, (menu, score, _, _) in selected.items()],
-            minimum, cap, single_main=single_main,
+            minimum, cap, single_main=single_main and people == 1, people=people,
         )
         if order is None:
+            if people > 1:
+                continue
             if minimum is None and cap is not None and matched and all(
                 m["lowest"] is not None and m["lowest"] > cap for m in matched
             ):
@@ -179,6 +217,7 @@ def recommend(catalog, query, region=None, category=None, budget=None, sort=None
         results.append({
             "restaurant_id": store["id"], "restaurant_name": store["name"], "restaurant": summary,
             "minimum_order": minimum, "total_price": total, "excess_price": total - minimum,
+            "per_person": (total + people - 1) // people,
             "relevance_score": sum(line["relevance_score"] for line in lines),
             "match_score": match_score,
             "matched_choices": profile_matches, "menus": lines,
@@ -193,7 +232,7 @@ def recommend(catalog, query, region=None, category=None, budget=None, sort=None
     return {
         "success": True, "mode": "local", "view": "feed" if home else "search",
         "notice": "메뉴명과 분류를 바탕으로 조건을 적용했어요. 표기에 없는 재료는 가게에 확인해 주세요.",
-        "budget": cap, "region": region, "sort": sort, "analysis": taste.as_dict(),
+        "budget": cap, "people": people, "per_person_budget": per_budget, "region": region, "sort": sort, "analysis": taste.as_dict(),
         "results": results, "unavailable": unavailable,
     }
 

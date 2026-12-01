@@ -79,7 +79,7 @@ def combinations_by_menu(menus, minimum):
     return {index: by_price[price] for index, price in eligible}
 
 
-def best_order(items, minimum, budget=None, *, single_main=False):
+def best_order(items, minimum, budget=None, *, single_main=False, people=1):
     """items의 (메뉴 ID, 가격, 점수, 핵심 메뉴 여부)로 단일 가게의 주문을 계산한다."""
     if minimum is None or (budget is not None and budget < minimum):
         return None
@@ -88,21 +88,21 @@ def best_order(items, minimum, budget=None, *, single_main=False):
         return None
 
     # 처음 최소 금액에 도달하는 주문은 직전 합계 + 가장 비싼 메뉴 이하이다.
-    limit = minimum - 1 + max(item[1] for item in items)
+    limit = minimum - 1 + people * max(item[1] for item in items)
     if budget is not None:
         limit = min(limit, budget)
 
     # 상태당 (점수의 음수, 수량, 반복 수, 주문 경로)를 보관한다.
     # 같은 합계와 핵심 메뉴 여부에서는 이후 가능한 선택이 같으므로 최선만 남긴다.
-    states = {(0, False): (0, 0, 0, None)}
+    states = {(0, 0): (0, 0, 0, None)}
     best = None
     best_key = None
     for menu_id, price, score, core in items:
         if price > limit:
             continue
         next_states = states.copy()
-        for (subtotal, has_core), (negative_score, count, repeats, path) in states.items():
-            if single_main and core and has_core:
+        for (subtotal, main_count), (negative_score, count, repeats, path) in states.items():
+            if single_main and core and main_count:
                 continue
             max_quantity = 1 if single_main and core else MAX_QUANTITY
             for quantity in range(1, max_quantity + 1):
@@ -110,15 +110,15 @@ def best_order(items, minimum, budget=None, *, single_main=False):
                 if total > limit:
                     break
                 rank = (negative_score - score, count + quantity, repeats + quantity - 1)
-                includes_core = has_core or core
-                if includes_core and total >= minimum:
+                mains = min(people, main_count + quantity) if core else main_count
+                if mains == people and total >= minimum:
                     key = (total, *rank)
                     if best_key is None or key < best_key:
                         best_key = key
                         best = (menu_id, quantity, path)
                         limit = total
                     break
-                state = (total, includes_core)
+                state = (total, mains)
                 previous = next_states.get(state)
                 if previous is None or rank < previous[:3]:
                     next_states[state] = (*rank, (menu_id, quantity, path))

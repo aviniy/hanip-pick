@@ -11,7 +11,8 @@ from werkzeug.exceptions import BadRequest, RequestEntityTooLarge, UnsupportedMe
 from services.account_service import Accounts
 from services.food_preferences import CHOICE_OPTIONS
 from services.database_service import Catalog, restaurant_summary
-from services.recommendation_service import SORT_KEYS, recommend
+from services.demo import demo_routes, today_passes
+from services.recommendation_service import SORT_KEYS, menu_is_orderable, recommend
 from services.taste_analysis import MAX_BUDGET
 
 
@@ -125,7 +126,7 @@ def create_app(database=None, accounts_database=None):
     def index():
         return send_from_directory(DIST, "index.html")
 
-    @app.get("/<any(style.css,app.js,catalog.js,grill.webp,account.js):filename>")
+    @app.get("/<any(style.css,app.js,catalog.js,grill.webp,account.js,delivery.js):filename>")
     def asset(filename):
         return send_from_directory(DIST, filename)
 
@@ -155,7 +156,9 @@ def create_app(database=None, accounts_database=None):
         if not stores:
             return error_response("해당 음식점을 찾지 못했습니다.", 404)
         store = stores[0]
-        return jsonify(success=True, restaurant={**restaurant_summary(store), "menus": store["menus"]})
+        return jsonify(success=True, restaurant={**restaurant_summary(store), "menus": [
+            {**m, "orderable": menu_is_orderable(m)} for m in store["menus"]
+        ]})
 
     @app.post("/api/recommend")
     def recommendations():
@@ -173,7 +176,11 @@ def create_app(database=None, accounts_database=None):
         sort = payload.get("sort")
         if "sort" in payload and (not isinstance(sort, str) or sort not in SORT_KEYS):
             raise InvalidInput("지원하지 않는 정렬 방식입니다.")
-        response = jsonify(recommend(catalog, query, region, category, budget, sort))
+        try:
+            data = recommend(catalog, query, region, category, budget, sort)
+        except ValueError as error:
+            raise InvalidInput(str(error)) from error
+        response = jsonify(data)
         response.cache_control.no_store = True
         return response
 
@@ -182,10 +189,15 @@ def create_app(database=None, accounts_database=None):
         account = current_account()
         region = optional_text(request.args.get("region", account["region"] if account else None), "region")
         category = optional_text(request.args.get("category"), "category")
+        passes = set()
+        if account:
+            with accounts.statements() as execute:
+                passes.update(today_passes(execute, account["id"]))
         response = jsonify(recommend(
             catalog, None, region, category,
             choices=json.loads(account["taste_choices"]) if account else {},
             preference=account["preference"] if account else "",
+            passes=passes,
         ))
         response.cache_control.no_store = True
         response.vary.add("Cookie")
@@ -291,6 +303,7 @@ def create_app(database=None, accounts_database=None):
             return error_response("로그인한 뒤 다시 시도해 주세요.", 401)
         return account_state(account)
 
+    account_api.register_blueprint(demo_routes(accounts, catalog, json_object, InvalidInput))
     app.register_blueprint(account_api)
     return app
 

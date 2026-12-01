@@ -6,6 +6,7 @@
 !import_catalog.py
 !services
 !services/*.py
+!services/demo.sql
 !dist
 !dist/*.js
 !dist/*.html

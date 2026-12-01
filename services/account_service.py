@@ -1,4 +1,4 @@
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 import secrets
 import sqlite3
@@ -7,6 +7,19 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 
 class AccountStore:
+    placeholder = "%s"
+
+    @contextmanager
+    def statements(self):
+        with self.connect() as db, db:
+            def execute(sql, parameters=()):
+                return db.execute(sql.replace("%s", self.placeholder), parameters)
+            yield execute
+
+    def fetch_one(self, sql, parameters):
+        with self.statements() as execute:
+            return execute(sql, parameters).fetchone()
+
     def __init__(self):
         self.dummy_hash = generate_password_hash(secrets.token_urlsafe(32), method="scrypt")
 
@@ -39,6 +52,8 @@ class AccountStore:
 
 
 class Accounts(AccountStore):
+    placeholder = "?"
+
     def __init__(self, path):
         super().__init__()
         self.path = Path(path).resolve()
@@ -70,12 +85,12 @@ class Accounts(AccountStore):
                 db.execute("INSERT INTO account_config (id, session_key) VALUES (1, ?)", (self.signing_key,))
             else:
                 self.signing_key = row["session_key"]
+            for statement in Path(__file__).with_name("demo.sql").read_text(encoding="utf-8").split(";"):
+                if statement.strip():
+                    db.execute(statement)
 
     def connect(self):
         db = sqlite3.connect(self.path)
         db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
         return closing(db)
-
-    def fetch_one(self, sql, parameters):
-        with self.connect() as db, db:
-            return db.execute(sql.replace("%s", "?"), parameters).fetchone()
