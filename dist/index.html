@@ -9,20 +9,24 @@
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="배달 메뉴와 가게별 최소 주문금액을 비교합니다.">
-  <meta name="theme-color" content="#ffffff">
+  <meta name="theme-color" content="#fbf9f3">
   <title>한입픽 · 음식점 메뉴와 배달 최소 주문 금액</title>
-  <link rel="stylesheet" href="style.css?v=basket-2">
+  <link rel="stylesheet" href="style.css?v=menu-board-1">
   <script defer src="catalog.js?v=chungbuk-menus-1"></script>
   <script defer src="account.js?v=demo-orders-1"></script>
-  <script defer src="delivery.js?v=basket-2"></script>
-  <script defer src="app.js?v=basket-2"></script>
+  <script defer src="delivery.js?v=menu-board-1"></script>
+  <script defer src="app.js?v=menu-board-1"></script>
 </head>
 <body>
 <header class="topbar">
   <div class="wrap top-inner">
-    <a class="brand" href="#query">한입픽</a>
+    <a class="brand" href="#query"><span class="bowl-mark" aria-hidden="true"></span>한입픽</a>
+    <nav id="activity-nav" class="activity-nav" aria-label="배달과 내 매장" hidden>
+      <button id="address-button" type="button">배달 주소 설정</button>
+      <button id="favorites-button" type="button">찜한 매장</button>
+      <button id="orders-button" type="button">주문 내역</button>
+    </nav>
     <div class="top-actions">
-      <a class="top-link" href="#results">가게 목록</a>
       <div id="guest-actions" class="account-actions" hidden>
         <button id="open-login" class="account-button" type="button" aria-haspopup="dialog" aria-controls="login-dialog">로그인</button>
         <button id="open-signup" class="account-button signup-button" type="button" aria-haspopup="dialog" aria-controls="signup-dialog">회원가입</button>
@@ -35,37 +39,44 @@
     </div>
   </div>
   <p id="account-notice" class="wrap account-message top-message" role="status" hidden></p>
-  <nav id="activity-nav" class="wrap activity-nav" aria-label="배달과 내 매장" hidden>
-    <button id="address-button" type="button">배달 주소 설정</button>
-    <button id="favorites-button" type="button">찜한 매장</button>
-    <button id="orders-button" type="button">주문 내역</button>
-  </nav>
 </header>
 <main class="wrap layout">
   <section class="search-panel" aria-labelledby="search-title">
-    <h1 id="search-title">메뉴 검색</h1>
-    <form id="search-form" role="search">
-      <div class="search-controls">
-        <label class="sr-only" for="query">메뉴 또는 가게 검색</label>
-        <input id="query" type="search" placeholder="비 오는 날 뜨끈한 거 먹고 싶어" maxlength="100" autocomplete="off">
-        <button class="primary" type="submit">검색</button>
+    <div class="menu-cover">
+      <div class="menu-search">
+        <h1 id="search-title">동네 메뉴판</h1>
+        <form id="search-form" role="search">
+          <div class="search-controls">
+            <label class="sr-only" for="query">메뉴 또는 가게 검색</label>
+            <input id="query" type="search" placeholder="뜨끈한 국물 먹고 싶어" maxlength="100" autocomplete="off">
+            <button class="primary" type="submit">검색</button>
+          </div>
+        </form>
+        <div class="quick-search" role="group" aria-label="바로 검색">
+          <button type="button" data-query="국밥">국밥</button>
+          <button type="button" data-query="짜장면">짜장면</button>
+          <button id="group-example" type="button" data-query="둘이서 인당 만 원" hidden>둘이서 인당 만 원</button>
+        </div>
       </div>
-      <div class="filters">
-        <div class="filter-field">
-          <label for="region">기본 지역</label>
-          <div class="select-wrap"><select id="region"><option value="">전체 지역</option></select></div>
-        </div>
-        <div class="filter-field">
-          <label for="category">음식 종류</label>
-          <div class="select-wrap"><select id="category"><option value="">전체 종류</option></select></div>
-        </div>
+      <button class="photo-search" type="button" data-query="삼겹살" aria-label="삼겹살 메뉴 검색">
+        <img src="grill.webp" alt="" width="1200" height="800">
+        <span>삼겹살<small> 메뉴 보기</small></span>
+      </button>
+    </div>
+    <div class="filters">
+      <div class="filter-field">
+        <label for="region">지역</label>
+        <div class="select-wrap"><select id="region"><option value="">전체 지역</option></select></div>
+      </div>
+      <div class="filter-field">
+        <label for="category">음식 종류</label>
+        <div class="select-wrap"><select id="category"><option value="">전체 종류</option></select></div>
       </div>
       <label class="delivery-filter">
         <input id="delivery-only" type="checkbox">
-        <span>최소 주문 확인된 곳만</span><strong id="delivery-count"></strong>
+        <span>최소주문 확인된 곳만</span><strong id="delivery-count"></strong>
       </label>
-    </form>
-    <button class="text-action" id="group-example" type="button" hidden>둘이서 인당 만 원</button>
+    </div>
     <div id="passes" class="pass-list" hidden></div>
     <section id="order-preferences" class="order-preferences" aria-label="최근 주문과 추천 설정" hidden>
       <div><label for="repeat-toggle"><input id="repeat-toggle" type="checkbox" role="switch"> 주문 메뉴 자동 제외</label>
@@ -91,7 +102,7 @@
     <nav id="result-categories" class="result-categories" aria-label="추천 음식 종류" hidden></nav>
     <p id="combo-note" class="combo-note" hidden>배달비·할인·유료 옵션 제외</p>
     <div id="list-head" class="list-head" aria-hidden="true" hidden>
-      <span>가게</span><span>메뉴</span><span>주문금액</span>
+      <span>가게</span><span>메뉴와 가격</span><span>배달 주문</span>
     </div>
     <div id="stores" class="store-list"></div>
     <div id="pagination" class="pagination" aria-label="페이지 이동"></div>

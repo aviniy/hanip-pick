@@ -191,9 +191,6 @@ function installDelivery({ accounts, api, element, won, render, stores, refreshF
   function storeActions(store, recommendation, home) {
     const actions = element("div", "store-actions");
     actions.append(favoriteButton(store));
-    if (store.menus.length || recommendation) {
-      actions.append(orderButton(store, recommendation));
-    }
     const main = recommendation?.menus?.find(m => m.is_preferred) ?? store.menus[0];
     if (user && home && main?.menu_id) {
       const pass = button("오늘은 패스", "text-action", () => changePass({ store_id: store.id, menu_id: main.menu_id }, pass));

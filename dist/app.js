@@ -198,9 +198,8 @@ const unavailableReasons = {
 function storeRow(store, recommendation, unavailable) {
   const article = element("article", "store-row");
   const heading = element("header", "store-heading");
-  heading.append(element("h3", "", store.name), element("p", "store-category", store.category));
+  heading.append(element("p", "store-category", store.category), element("h3", "", store.name));
   if (store.address) heading.append(element("p", "address", store.address));
-  if (!staticOnly) heading.append(delivery.storeActions(store, recommendation, !state.query));
   const menu = element("div", "store-menu");
   if (recommendation) {
     menu.append(recommendationMenus(recommendation, store));
@@ -229,7 +228,15 @@ function storeRow(store, recommendation, unavailable) {
   details.type = "button";
   details.setAttribute("aria-label", `${store.name} 전체 메뉴`);
   details.addEventListener("click", () => showDetails(store, recommendation));
-  article.append(heading, menu, priceColumn(store, recommendation), details);
+  const links = element("div", "store-links");
+  links.append(details);
+  if (!staticOnly && (store.menus.length || recommendation)) links.append(delivery.orderButton(store, recommendation));
+  const identity = element("div", "store-identity");
+  identity.append(heading);
+  if (!staticOnly) identity.append(delivery.storeActions(store, recommendation, !state.query));
+  const checkout = element("div", "store-checkout");
+  checkout.append(priceColumn(store, recommendation), links);
+  article.append(identity, menu, checkout);
   return article;
 }
 
@@ -467,10 +474,12 @@ document.querySelector("#search-form").addEventListener("submit", (event) => {
 });
 const groupExample = document.querySelector("#group-example");
 groupExample.hidden = staticOnly;
-groupExample.addEventListener("click", () => {
-  searchField.value = groupExample.textContent;
-  document.querySelector("#search-form").requestSubmit();
-});
+for (const shortcut of document.querySelectorAll("[data-query]")) {
+  shortcut.addEventListener("click", () => {
+    searchField.value = shortcut.dataset.query;
+    document.querySelector("#search-form").requestSubmit();
+  });
+}
 searchField.addEventListener("input", () => {
   if (searchField.value.trim()) return;
   state.rawQuery = state.query = "";
