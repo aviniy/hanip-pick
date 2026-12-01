@@ -2,6 +2,11 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
+  <script>
+    if (location.origin === "https://aviniy.github.io" && location.pathname.startsWith("/hanip-pick/")) {
+      location.replace("https://hanip-pick.vercel.app/" + location.search + location.hash);
+    }
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="배달 메뉴와 가게별 최소 주문금액을 비교합니다.">
   <meta name="theme-color" content="#ffffff">

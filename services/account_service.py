@@ -6,8 +6,41 @@ import sqlite3
 from werkzeug.security import check_password_hash, generate_password_hash
 
 
-class Accounts:
+class AccountStore:
+    def __init__(self):
+        self.dummy_hash = generate_password_hash(secrets.token_urlsafe(32), method="scrypt")
+
+    def get(self, account_id):
+        return self.fetch_one(
+            "SELECT id, username, preference, region FROM accounts WHERE id = %s", (account_id,),
+        )
+
+    def create(self, username, password, preference, region):
+        password_hash = generate_password_hash(password, method="scrypt")
+        return self.fetch_one("""
+            INSERT INTO accounts (username, password_hash, preference, region) VALUES (%s, %s, %s, %s)
+            ON CONFLICT(username) DO NOTHING RETURNING id, username, preference, region
+        """, (username, password_hash, preference, region))
+
+    def authenticate(self, username, password):
+        account = self.fetch_one("""
+            SELECT id, username, password_hash, preference, region FROM accounts WHERE username = %s
+        """, (username,))
+        password_hash = account["password_hash"] if account else self.dummy_hash
+        if check_password_hash(password_hash, password) and account:
+            return {field: account[field] for field in ("id", "username", "preference", "region")}
+        return None
+
+    def save_preferences(self, account_id, preference, region):
+        return self.fetch_one("""
+            UPDATE accounts SET preference = %s, region = %s WHERE id = %s
+            RETURNING id, username, preference, region
+        """, (preference, region, account_id))
+
+
+class Accounts(AccountStore):
     def __init__(self, path):
+        super().__init__()
         self.path = Path(path).resolve()
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with self.connect() as db, db:
@@ -34,45 +67,12 @@ class Accounts:
                 db.execute("INSERT INTO account_config (id, session_key) VALUES (1, ?)", (self.signing_key,))
             else:
                 self.signing_key = row["session_key"]
-        self.dummy_hash = generate_password_hash(secrets.token_urlsafe(32), method="scrypt")
 
     def connect(self):
         db = sqlite3.connect(self.path)
         db.row_factory = sqlite3.Row
         return closing(db)
 
-    def get(self, account_id):
-        with self.connect() as db:
-            return db.execute(
-                "SELECT id, username, preference, region FROM accounts WHERE id = ?", (account_id,),
-            ).fetchone()
-
-    def create(self, username, password, preference, region):
-        password_hash = generate_password_hash(password, method="scrypt")
+    def fetch_one(self, sql, parameters):
         with self.connect() as db, db:
-            result = db.execute("""
-                INSERT INTO accounts (username, password_hash, preference, region)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(username) DO NOTHING
-            """, (username, password_hash, preference, region))
-            if result.rowcount == 0:
-                return None
-            return {"id": result.lastrowid, "username": username, "preference": preference, "region": region}
-
-    def authenticate(self, username, password):
-        with self.connect() as db:
-            account = db.execute("""
-                SELECT id, username, password_hash, preference, region FROM accounts WHERE username = ?
-            """, (username,)).fetchone()
-        # 없는 계정도 같은 방식으로 비밀번호를 검사한 뒤 로그인 실패를 반환한다.
-        password_hash = account["password_hash"] if account else self.dummy_hash
-        if check_password_hash(password_hash, password) and account:
-            return {field: account[field] for field in ("id", "username", "preference", "region")}
-        return None
-
-    def save_preferences(self, account_id, preference, region):
-        with self.connect() as db, db:
-            db.execute("UPDATE accounts SET preference = ?, region = ? WHERE id = ?", (preference, region, account_id))
-            return db.execute(
-                "SELECT id, username, preference, region FROM accounts WHERE id = ?", (account_id,),
-            ).fetchone()
+            return db.execute(sql.replace("%s", "?"), parameters).fetchone()

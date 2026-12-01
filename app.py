@@ -1,4 +1,5 @@
 from pathlib import Path
+import os
 import re
 import secrets
 import sqlite3
@@ -58,13 +59,25 @@ def create_app(database=None, accounts_database=None):
     app.config["MAX_CONTENT_LENGTH"] = 8192
     app.json.ensure_ascii = False
     catalog_path = Path(DATABASE if database is None else database)
-    accounts_path = Path(app.instance_path) / "accounts.sqlite3" if accounts_database is None else Path(accounts_database)
-    if catalog_path.resolve() == accounts_path.resolve():
-        raise ValueError("음식점 데이터베이스와 계정 데이터베이스는 별도 파일이어야 합니다.")
     catalog = Catalog(catalog_path)
-    accounts = Accounts(accounts_path)
+    hosted = accounts_database is None and (bool(os.getenv("HANIP_DATABASE_URL")) or os.getenv("VERCEL") == "1")
+    if hosted:
+        from psycopg import Error as PostgresError
+        from services.postgres_accounts import PostgresAccounts
+
+        accounts = PostgresAccounts(os.environ["HANIP_DATABASE_URL"].strip())
+        signing_key = os.environ["HANIP_SESSION_KEY"].strip()
+        if len(signing_key) < 32:
+            raise ValueError("세션 서명 키는 32자 이상이어야 합니다.")
+    else:
+        accounts_path = Path(app.instance_path) / "accounts.sqlite3" if accounts_database is None else Path(accounts_database)
+        if catalog_path.resolve() == accounts_path.resolve():
+            raise ValueError("음식점 데이터베이스와 계정 데이터베이스는 별도 파일이어야 합니다.")
+        accounts = Accounts(accounts_path)
+        signing_key = accounts.signing_key
     app.config.update(
-        SECRET_KEY=accounts.signing_key,
+        SECRET_KEY=signing_key,
+        SESSION_COOKIE_SECURE=hosted,
         SESSION_COOKIE_NAME="hanip_pick_session",
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
@@ -91,8 +104,20 @@ def create_app(database=None, accounts_database=None):
 
     @app.errorhandler(sqlite3.Error)
     def database_error(error):
+        if request.blueprint == "account":
+            # 연결 문자열이나 쿼리 인자 없이 운영 로그에 원인 유형만 남긴다.
+            detail = str(error).lower()
+            kind = next((text for text in (
+                "password authentication failed", "certificate verify failed", "root certificate",
+                "permission denied", "could not translate host name", "timeout expired",
+                "channel binding", "connection refused", "does not exist", "ssl error",
+            ) if text in detail), type(error).__name__)
+            app.logger.error("Account database failure: %s (%s)", kind, getattr(error, "sqlstate", None))
         message = "데이터베이스에 연결할 수 없습니다." if request.blueprint == "account" else "음식점 데이터베이스에 연결할 수 없습니다."
         return error_response(message, 503)
+
+    if hosted:
+        app.register_error_handler(PostgresError, database_error)
 
     @app.get("/")
     def index():

@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 .venv/
 /instance/
+/.vercel/
 *.py[cod]
 *.sqlite3-shm
 *.sqlite3-wal

@@ -1,5 +1,7 @@
 # 한입픽
 
+[한입픽 열기](https://hanip-pick.vercel.app/) · [GitHub Pages 주소](https://aviniy.github.io/hanip-pick/)
+
 먹고 싶은 음식을 한국어 문장으로 입력하면 취향과 예산에 맞는 메뉴를 찾아, 음식점마다 배달 최소 주문금액을 충족하는 가장 저렴한 조합을 계산합니다. 검색 분석과 추천은 Flask 서버에서 실행되며 API 키는 필요하지 않습니다. 음식점과 메뉴는 수집된 SQLite 데이터에서 읽습니다. 가격과 최소 주문금액은 수집 시점 기준이며 배달비, 할인, 필수 여부가 확인되지 않은 유료 옵션은 합계에서 제외합니다.
 
 ## 로컬에서 실행
@@ -20,7 +22,7 @@ python -m venv .venv
 
 오른쪽 위 **회원가입**에서 아이디와 비밀번호를 만들면 로그인됩니다. 로그인 후 **취향 설정**에서 음식 취향과 지역을 저장하면 다음에 로그인할 때 같은 조건으로 검색합니다. 가입 화면에서 이전에 이 브라우저에 저장한 취향과 지역을 가져올 수도 있습니다.
 
-계정은 Flask의 `instance/accounts.sqlite3`에 저장됩니다. 비밀번호는 해시로 저장하며 로그인 상태는 브라우저 세션 쿠키로 유지합니다. 다른 사람과 브라우저를 함께 쓸 때는 사용을 마친 뒤 로그아웃하세요.
+공개 서비스는 계정과 취향을 전용 PostgreSQL에 저장합니다. 로컬 실행에서는 Flask의 `instance/accounts.sqlite3`를 사용합니다. 비밀번호는 해시로 저장하며 로그인 상태는 브라우저 세션 쿠키로 유지합니다.
 
 ### 검색 예시
 
@@ -95,6 +97,10 @@ node --check dist/app.js
 테스트는 자연어 검색과 메뉴 평가, 제외 조건과 예산, API 입력 검증을 확인합니다. 소규모 주문 문제 200개는 가능한 수량 조합을 모두 계산한 결과와 비교합니다. 실제 DB를 읽는 테스트도 포함되어 있습니다.
 
 ## 배포
+
+공개 서비스는 Vercel에서 Flask 화면과 API를 같은 주소로 제공합니다. GitHub Pages의 루트와 기존 `dist/` 링크도 이 서비스로 이동합니다. 음식점 SQLite는 배포본에 포함되며 회원 정보는 Neon PostgreSQL에 보관됩니다.
+
+새 환경에서는 PostgreSQL에 `services/accounts.sql`을 먼저 적용합니다. 앱 전용 DB 역할에 `accounts` 테이블 조회·추가·갱신과 ID 시퀀스 사용 권한을 부여합니다. Vercel 프로젝트의 프로덕션 비밀 환경 변수에 TLS를 사용하는 연결 문자열 `HANIP_DATABASE_URL`과 무작위 세션 서명 키 `HANIP_SESSION_KEY`를 설정합니다. 서명 키는 재배포할 때도 같은 값을 사용합니다. 배포 명령은 `vercel deploy --prod`입니다.
 
 서버에 `app.py`, `services/`, `recommend_combinations.py`, `import_catalog.py`, `dist/`, `data/restaurants.sqlite3`와 의존성을 준비합니다. 운영용 WSGI 서버에서 `app:app`을 실행하고 브라우저 화면과 API를 같은 호스트에서 제공합니다. Windows에서 Waitress를 쓰는 예시는 다음과 같습니다. [Flask의 Waitress 배포 문서](https://flask.palletsprojects.com/en/stable/deploying/waitress/)
 

@@ -1,0 +1,15 @@
+*
+!app.py
+!requirements.txt
+!vercel.json
+!recommend_combinations.py
+!import_catalog.py
+!services
+!services/*.py
+!dist
+!dist/*.js
+!dist/*.html
+!dist/*.css
+!dist/*.webp
+!data
+!data/restaurants.sqlite3
