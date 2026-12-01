@@ -420,7 +420,7 @@ async function search(scroll = false) {
   state.page = 1;
   tasteAnalysis.hidden = true;
   searchFeedback();
-  const home = !state.query && Boolean(activeAccount?.choices || activeAccount?.preference || delivery.hasPasses());
+  const home = !state.query && Boolean(activeAccount?.choices || activeAccount?.preference || delivery.hasExclusions());
   if ((!state.query && !home) || staticOnly) {
     render();
     if (scroll && state.query) showResults();

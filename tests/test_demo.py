@@ -2,7 +2,7 @@ import pytest
 
 from app import create_app
 from recommend_combinations import best_order
-from services.recommendation_service import group_request
+from services.recommendation_service import dish_group, group_request
 
 
 @pytest.fixture
@@ -68,6 +68,54 @@ def test_pass_applies_only_to_todays_feed(app, monkeypatch):
     client.put(root+"pass", headers=h, json=data)
     monkeypatch.setattr("services.demo.korea_day", lambda: "2100-01-01")
     assert client.get(root+"library").json["passes"] == [] and feed()["unavailable"]
+
+
+def test_orders_update_only_the_owners_enabled_recommendations(app):
+    assert dish_group("해장 돼지수육국밥", "한식") == "국밥"
+    assert dish_group("수육 한 접시", "한식") == "수육"
+    client, other = app.test_client(), app.test_client()
+    h = signup(client, "repeat_demo")
+    signup(other, "repeat_other")
+    root = "/api/account/"
+    state = lambda: client.get(root+"library").json
+    change = lambda payload: client.put(root+"repeat-filter", json=payload, headers=h).json["repeat"]
+    feed = lambda c: c.get("/api/feed?region=충북&category=중식").json["unavailable"]
+    before = feed(client)
+    store = next(e["restaurant"] for e in before if e["restaurant"]["name"] == "대동관")
+    address = "한입시 시연로 12"
+    client.put(root+"address", json={"address":address}, headers=h)
+    payload = {"store_id":store["id"], "order_id":"a"*32, "address":address, "quantities":{store["menus"][0]["menu_id"]: 2}}
+    place = lambda token: client.post(root+"orders", json={**payload, "order_id": token*32}, headers=h).json
+    assert state()["repeat"] == {"enabled": True, "dishes": []}
+    assert client.put(root+"repeat-filter", json={"enabled":False}).status_code == 403
+    assert client.put(root+"repeat-filter", json={"enabled":"false"}, headers=h).status_code == 400
+    result = place("a")
+    assert result["repeat"]["dishes"] == ["짜장면"] and len(feed(client)) == 0
+    assert feed(other) == before and not other.get(root+"library").json["repeat"]["dishes"]
+    assert client.post("/api/recommend", json={"region":"충북", "query":"자장면"}).json["unavailable"]
+    assert change({"enabled":False}) == {"enabled":False, "dishes":["짜장면"]} and feed(client) == before
+    assert change({"enabled":True})["dishes"] == ["짜장면"] and not feed(client)
+    assert change({"restore":"짜장면"})["dishes"] == [] and feed(client) == before
+    assert place("a")["repeat"]["dishes"] == []  # 같은 주문 재전송은 수동 해제를 되돌리지 않는다.
+    change({"enabled":False})
+    assert place("b")["repeat"]["dishes"] == []
+    assert change({"enabled":True})["dishes"] == [] and feed(client) == before
+    assert place("c")["repeat"]["dishes"] == ["짜장면"]
+    assert len(state()["orders"]) == 3
+
+
+def test_existing_orders_seed_exclusions_only_once(tmp_path):
+    import sqlite3
+    path = tmp_path / "old-accounts.sqlite3"
+    client = create_app(accounts_database=path).test_client()
+    h = signup(client, "old_orders")
+    with sqlite3.connect(path) as db:
+        user, = db.execute("SELECT id FROM accounts WHERE username='old_orders'").fetchone()
+        db.execute("""INSERT INTO demo_orders VALUES (?, 'old-order','old-store','기존 가게','기존 주소',?,5000,123)""",
+                   (user, '[{"name":"옛날 자장면","quantity":1,"unit_price":5000}]'))
+    assert client.get("/api/account/library").json["repeat"]["dishes"] == ["짜장면"]
+    client.put("/api/account/repeat-filter", json={"restore":"짜장면"}, headers=h)
+    assert client.get("/api/account/library").json["repeat"]["dishes"] == []
 
 
 def test_group_orders_count_mains_and_keep_per_person_caps(app):

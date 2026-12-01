@@ -11,11 +11,11 @@
   <meta name="description" content="배달 메뉴와 가게별 최소 주문금액을 비교합니다.">
   <meta name="theme-color" content="#ffffff">
   <title>한입픽 · 음식점 메뉴와 배달 최소 주문 금액</title>
-  <link rel="stylesheet" href="style.css?v=demo-orders-1">
+  <link rel="stylesheet" href="style.css?v=basket-2">
   <script defer src="catalog.js?v=chungbuk-menus-1"></script>
   <script defer src="account.js?v=demo-orders-1"></script>
-  <script defer src="delivery.js?v=demo-orders-1"></script>
-  <script defer src="app.js?v=demo-orders-1"></script>
+  <script defer src="delivery.js?v=basket-2"></script>
+  <script defer src="app.js?v=basket-2"></script>
 </head>
 <body>
 <header class="topbar">
@@ -67,6 +67,11 @@
     </form>
     <button class="text-action" id="group-example" type="button" hidden>둘이서 인당 만 원</button>
     <div id="passes" class="pass-list" hidden></div>
+    <section id="order-preferences" class="order-preferences" aria-label="최근 주문과 추천 설정" hidden>
+      <div><label for="repeat-toggle"><input id="repeat-toggle" type="checkbox" role="switch"> 주문 메뉴 자동 제외</label>
+        <button type="button" id="repeat-list" class="text-action">제외 목록</button></div>
+      <p id="recent-order" class="quiet" hidden></p>
+    </section>
     <p id="taste-analysis" class="search-feedback" hidden></p>
     <p id="search-feedback" class="search-feedback" role="status" hidden></p>
   </section>
@@ -101,17 +106,17 @@
   </div>
 </dialog>
 <dialog id="delivery-dialog" aria-labelledby="delivery-title">
-  <div class="dialog-head"><h2 id="delivery-title"></h2><form method="dialog"><button class="close" aria-label="닫기">×</button></form></div>
+  <div class="dialog-head"><h2 id="delivery-title" tabindex="-1"></h2><form method="dialog"><button class="close" aria-label="닫기">×</button></form></div>
   <div id="delivery-body" class="delivery-body"></div>
   <div id="delivery-footer" class="delivery-footer" hidden></div>
   <p id="delivery-message" class="account-message" role="status" hidden></p>
 </dialog>
 <dialog id="address-dialog" class="account-dialog" aria-labelledby="address-title">
-  <div class="dialog-head"><h2 id="address-title">모의 배달 주소</h2><form method="dialog"><button class="close" aria-label="닫기">×</button></form></div>
+  <div class="dialog-head"><h2 id="address-title">배달 주소</h2><form method="dialog"><button class="close" aria-label="닫기">×</button></form></div>
   <form id="address-form" class="account-form">
     <div class="account-field"><label for="demo-address">배달받을 주소</label>
       <input id="demo-address" maxlength="150" autocomplete="off" placeholder="도로명과 상세 주소">
-      <small>시연용 주소를 계정에 저장해요. 비워서 저장하면 삭제돼요.</small>
+      <small>주소를 비워서 저장하면 삭제돼요.</small>
     </div>
     <button id="sample-address" type="button" class="text-action">예시 주소 사용</button>
     <p id="address-error" class="account-message" role="status" hidden></p>

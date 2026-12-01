@@ -1,4 +1,5 @@
 from dataclasses import replace
+from functools import lru_cache
 import re
 
 from import_catalog import REGIONS, REGION_ALIASES
@@ -84,16 +85,26 @@ def group_request(query):
     return query.strip(), people, per_budget
 
 
+@lru_cache(maxsize=32768)
 def dish_group(label, category):
-    tags = menu_tags(normalize(label), category)
+    name = normalize(label)
+    tags = menu_tags(name, category)
     dishes = [tag for tag in tags if FOOD_TAGS[tag].field == "menus"]
     if not dishes:
         return label
-    parents = {parent for tag in dishes for parent in FOOD_TAGS[tag].related if parent in dishes}
-    return max((tag for tag in dishes if tag in parents), key=tags.get, default=max(dishes, key=tags.get))
+    if len(dishes) == 1:
+        return dishes[0]
+    # '수육국밥 + 공기밥'에서 본메뉴의 끝말인 국밥을 고른다.
+    main = re.sub(r"\[[^\]]*\]|\([^)]*\)", "", name).split("+", 1)[0] or name
+    def prominence(tag):
+        ends = [main.rfind(word) + len(word) for word in FOOD_TAGS[tag].menu_words.split() if word in main]
+        return (max(ends, default=-1), tags[tag], tag)
+
+    dish = max(dishes, key=prominence)
+    return next((parent for parent in FOOD_TAGS[dish].related if FOOD_TAGS[parent].field == "menus"), dish)
 
 
-def recommend(catalog, query, region=None, category=None, budget=None, sort=None, *, choices=None, preference="", passes=()):
+def recommend(catalog, query, region=None, category=None, budget=None, sort=None, *, choices=None, preference="", passes=(), repeat_dishes=()):
     home = query is None
     food_query, named_region, price_sort = search_context(query or "")
     food_query, people, per_budget = group_request(food_query)
@@ -126,12 +137,16 @@ def recommend(catalog, query, region=None, category=None, budget=None, sort=None
     if taste.literal and not taste.preferred:
         name_terms.append(normalize(taste.literal))
 
+    passed_names = {normalize(dish) for dish in passes}
+    ordered_names = {normalize(dish) for dish in repeat_dishes}
     results, unavailable = [], []
     for store in stores:
         selected, matched = {}, []
         profile_hits = {}
         for menu in store["menus"]:
-            if home and passes and (menu["label"] in passes or
+            if home and ordered_names and normalize(dish_group(menu["label"], store["category"])) in ordered_names:
+                continue
+            if home and passes and (normalize(menu["label"]) in passed_names or
                     not passes.isdisjoint(menu_tags(normalize(menu["label"]), store["category"]))):
                 continue
             rating = matcher.rate(menu["label"], store["category"])

@@ -25,3 +25,12 @@ CREATE TABLE IF NOT EXISTS demo_orders (
     PRIMARY KEY (account_id, order_id)
 );
 CREATE INDEX IF NOT EXISTS demo_orders_history ON demo_orders (account_id, created_at);
+CREATE TABLE IF NOT EXISTS repeat_settings (
+    account_id BIGINT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    enabled INTEGER NOT NULL CHECK (enabled IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS repeat_dishes (
+    account_id BIGINT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    dish TEXT NOT NULL,
+    PRIMARY KEY (account_id, dish)
+);

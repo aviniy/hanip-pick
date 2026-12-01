@@ -11,7 +11,7 @@ from werkzeug.exceptions import BadRequest, RequestEntityTooLarge, UnsupportedMe
 from services.account_service import Accounts
 from services.food_preferences import CHOICE_OPTIONS
 from services.database_service import Catalog, restaurant_summary
-from services.demo import demo_routes, today_passes
+from services.demo import demo_routes, repeat_state, today_passes
 from services.recommendation_service import SORT_KEYS, menu_is_orderable, recommend
 from services.taste_analysis import MAX_BUDGET
 
@@ -190,14 +190,18 @@ def create_app(database=None, accounts_database=None):
         region = optional_text(request.args.get("region", account["region"] if account else None), "region")
         category = optional_text(request.args.get("category"), "category")
         passes = set()
+        ordered = []
         if account:
             with accounts.statements() as execute:
                 passes.update(today_passes(execute, account["id"]))
+                repeat = repeat_state(execute, account["id"])
+                if repeat["enabled"]:
+                    ordered = repeat["dishes"]
         response = jsonify(recommend(
             catalog, None, region, category,
             choices=json.loads(account["taste_choices"]) if account else {},
             preference=account["preference"] if account else "",
-            passes=passes,
+            passes=passes, repeat_dishes=ordered,
         ))
         response.cache_control.no_store = True
         response.vary.add("Cookie")

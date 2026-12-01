@@ -25,6 +25,35 @@ def receipt(row):
     return result
 
 
+def remember_dishes(execute, user, names):
+    groups = sorted({dish_group(name, "") for name in names})
+    if groups:
+        values = ",".join("(%s,%s)" for _ in groups)
+        params = [value for dish in groups for value in (user, dish)]
+        execute(f"INSERT INTO repeat_dishes(account_id,dish) VALUES {values} ON CONFLICT(account_id,dish) DO NOTHING", params)
+
+
+def repeats_enabled(execute, user):
+    row = execute("SELECT enabled FROM repeat_settings WHERE account_id=%s", (user,)).fetchone()
+    if row:
+        return bool(row["enabled"])
+    created = execute("""INSERT INTO repeat_settings VALUES (%s,1) ON CONFLICT(account_id) DO NOTHING
+                         RETURNING enabled""", (user,)).fetchone()
+    if created:
+        # 기존 계정은 현재 주문 내역에 보이는 메뉴로 한 번만 시작한다.
+        history = execute("""SELECT lines FROM demo_orders WHERE account_id=%s
+                             ORDER BY created_at DESC, order_id DESC LIMIT 20""", (user,)).fetchall()
+        remember_dishes(execute, user, (line["name"] for order in history for line in json.loads(order["lines"])))
+        return True
+    return bool(execute("SELECT enabled FROM repeat_settings WHERE account_id=%s", (user,)).fetchone()["enabled"])
+
+
+def repeat_state(execute, user):
+    enabled = repeats_enabled(execute, user)
+    rows = execute("SELECT dish FROM repeat_dishes WHERE account_id=%s ORDER BY dish", (user,)).fetchall()
+    return {"enabled": enabled, "dishes": [r["dish"] for r in rows]}
+
+
 def demo_routes(accounts, catalog, json_object, invalid):
     api = Blueprint("demo", __name__)
 
@@ -49,7 +78,21 @@ def demo_routes(accounts, catalog, json_object, invalid):
             orders = execute("SELECT * FROM demo_orders WHERE account_id=%s ORDER BY created_at DESC, order_id DESC LIMIT 20", (user,)).fetchall()
             return jsonify(favorites=[r["store_id"] for r in favorites], address=address["address"] if address else "",
                            orders=[receipt(r) for r in orders], passes=today_passes(execute, user), day=korea_day(),
-                           server_time=int(time.time() * 1000))
+                           repeat=repeat_state(execute, user), server_time=int(time.time() * 1000))
+
+    @api.put("/repeat-filter")
+    def edit_repeats():
+        data = json_object()
+        user = session["account_id"]
+        with accounts.statements() as execute:
+            repeats_enabled(execute, user)
+            if set(data) == {"enabled"} and type(data["enabled"]) is bool:
+                execute("UPDATE repeat_settings SET enabled=%s WHERE account_id=%s", (int(data["enabled"]), user))
+            elif set(data) == {"restore"} and isinstance(data["restore"], str) and 0 < len(data["restore"]) <= 500:
+                execute("DELETE FROM repeat_dishes WHERE account_id=%s AND dish=%s", (user, data["restore"]))
+            else:
+                raise invalid("추천에서 제외할 메뉴 설정을 확인해 주세요.")
+            return jsonify(repeat=repeat_state(execute, user))
 
     @api.put("/favorite")
     def favorite():
@@ -127,19 +170,22 @@ def demo_routes(accounts, catalog, json_object, invalid):
                     raise invalid(f"최소 주문금액 {store['minimum']:,}원을 채워 주세요.")
                 addr = execute("SELECT address FROM demo_addresses WHERE account_id=%s", (user,)).fetchone()
                 if not addr or not addr["address"]:
-                    raise invalid("모의 배달 주소를 먼저 저장해 주세요.")
+                    raise invalid("배달 주소를 먼저 저장해 주세요.")
                 if addr["address"] != data.get("address"):
                     raise invalid("배달 주소가 바뀌었어요. 주소를 다시 확인해 주세요.")
-                execute("""INSERT INTO demo_orders (account_id,order_id,store_id,store_name,address,lines,total,created_at)
-                           VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(account_id,order_id) DO NOTHING""",
+                track = repeats_enabled(execute, user)
+                inserted = execute("""INSERT INTO demo_orders (account_id,order_id,store_id,store_name,address,lines,total,created_at)
+                           VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(account_id,order_id) DO NOTHING RETURNING order_id""",
                         (user, token, store["id"], store["name"], addr["address"], json.dumps(lines, ensure_ascii=False),
-                         total, int(time.time() * 1000)))
+                         total, int(time.time() * 1000))).fetchone()
+                if inserted and track:
+                    remember_dishes(execute, user, (line["name"] for line in lines))
                 row = existing()
             result = receipt(row)
             if result["store_id"] != data.get("store_id") or result["address"] != data.get("address") or requested != {
                 m["menu_id"]: m["quantity"] for m in result["lines"]
             }:
                 return jsonify(error="다른 주문에서 이미 사용한 번호예요."), 409
-            return jsonify(order=result)
+            return jsonify(order=result, repeat=repeat_state(execute, user))
 
     return api
