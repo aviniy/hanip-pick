@@ -97,6 +97,11 @@ function fillDetails(store, preferred, menuError = "") {
     info.append(phone);
   }
   info.append(element("p", store.delivery ? "minimum verified" : "", minimumLabel(store)));
+  if (store.id.startsWith("chungbuk-goodprice-")) {
+    const source = element("a", "", "메뉴 가격 출처 · 충청북도 착한가격업소 (2026. 9.)");
+    source.href = "https://www.data.go.kr/data/15083301/fileData.do";
+    info.append(source);
+  }
 
   const menu = element("ul", "menu-list");
   for (const item of store.menus) menu.append(menuRow(item, preferred.has(item.menu_id) || matchesMenu(item)));
@@ -313,7 +318,8 @@ function render() {
     : response ? [response.region, "검색 결과"].filter(Boolean).join(" ")
     : hasRecommendations ? "추천 가게" : "가게 목록";
   sortField.options[0].textContent = response ? ({
-    total_price: "주문 합계 낮은순 (자동)", minimum_order: "최소 주문순 (자동)",
+    total_price: response.results.length ? "주문 합계 낮은순 (자동)" : "메뉴 가격 낮은순 (자동)",
+    minimum_order: "최소 주문순 (자동)",
   }[response.sort] ?? "추천순") : "등록순";
 
   const byName = (a, b) => a.name.localeCompare(b.name, "ko");
@@ -346,15 +352,24 @@ function render() {
   } else if (state.error) {
     summary.textContent = state.error;
   } else {
-    summary.textContent = state.query && recommendedCount !== filtered.length
-      ? `검색 ${filtered.length}곳 · 추천 ${recommendedCount}곳` : `${filtered.length}곳`;
+    summary.textContent = `${filtered.length}곳`;
+    if (state.query && recommendedCount !== filtered.length) {
+      summary.textContent += withDelivery.length ? ` · 배달 합계 확인 ${recommendedCount}곳` : " · 배달 최소 주문금액 미확인";
+    }
   }
   grid.replaceChildren(...filtered.slice(start, end).map(store =>
     storeRow(store, recommendations.get(store.id), statuses.get(store.id))));
   if (!filtered.length && !state.pending && !state.error) {
     const empty = element("p", "empty");
-    empty.append(element("strong", "", state.query ? "검색 결과 없음" : "표시할 가게 없음"),
-      document.createTextNode(state.query ? "검색어나 지역을 바꿔 보세요." : "지역이나 음식 종류를 바꿔 보세요."));
+    if (deliveryFilter.checked && matching.length && !withDelivery.length) {
+      const showAll = element("button", "details", `가게 ${matching.length}곳 보기`);
+      showAll.type = "button";
+      showAll.addEventListener("click", () => deliveryFilter.click());
+      empty.append(element("strong", "", "배달 최소 주문금액을 확인한 가게가 없어요."), showAll);
+    } else {
+      empty.append(element("strong", "", state.query ? "검색 결과 없음" : "표시할 가게 없음"),
+        document.createTextNode(state.query ? "검색어나 지역을 바꿔 보세요." : "지역이나 음식 종류를 바꿔 보세요."));
+    }
     grid.append(empty);
   }
 
@@ -382,7 +397,7 @@ function showAnalysis(response) {
   const labels = Object.entries(keys).filter(([key]) => response.analysis[key]?.length)
     .map(([key, label]) => `${label} ${response.analysis[key].join(", ")}`);
   if (response.budget !== null) labels.push(`예산 ${won(response.budget)}`);
-  if (response.sort === "total_price") labels.push("주문 합계 낮은순");
+  if (response.sort === "total_price") labels.push(response.results.length ? "주문 합계 낮은순" : "메뉴 가격 낮은순");
   if (response.sort === "minimum_order") labels.push("최소 주문금액 낮은순");
   tasteAnalysis.textContent = labels.join(" · ");
   tasteAnalysis.hidden = !labels.length;

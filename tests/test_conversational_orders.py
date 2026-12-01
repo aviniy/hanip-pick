@@ -100,3 +100,30 @@ def test_chungbuk_cheap_orders_use_totals_and_include_food(tmp_path):
         assert all("피자" in m["name"] for m in order["menus"] if m["is_preferred"])
     for query in ("비싼거", "싼거 말고 피자"):
         assert client.post("/api/recommend", json={"region": "충북", "query": query}).json["sort"] == "recommended"
+
+
+def test_chungbuk_jjajang_listings_use_published_menu_prices(tmp_path):
+    client = create_app(accounts_database=tmp_path / "accounts.sqlite3").test_client()
+
+    def search(query, region="충북"):
+        return client.post("/api/recommend", json={"query": query, "region": region}).json
+
+    listings = search("짜장면 싼거")["unavailable"]
+    published = [entry for entry in listings if entry["restaurant"]["id"].startswith("chungbuk-goodprice-")]
+    assert len(published) == 25
+    prices = [entry["matched_menu_price"] for entry in published]
+    assert prices == sorted(prices) and prices[0] == 4000
+    for entry in published:
+        store = entry["restaurant"]
+        assert store["region"] == "충북" and store["category"] == "중식"
+        assert entry["status"] == "minimum_unknown" and store["minimum"] is None and store["delivery"] is None
+        assert store["menus"][0]["lowest"] == entry["matched_menu_price"]
+    expected = {entry["restaurant"]["id"] for entry in published}
+    for query in ("자장면", "짜장", "자장면 파는 곳", "짜장면집 있어?", "충북에 짜장면 가게가 하나도 없노"):
+        data = search(query, "서울" if "충북" in query else "충북")
+        assert data["region"] == "충북"
+        assert expected <= {entry["restaurant"]["id"] for entry in data["unavailable"]}, query
+    assert [e["restaurant"]["name"] for e in search("삼선짜장")["unavailable"]] == ["야상회"]
+    assert not expected.intersection(e["restaurant"]["id"] for e in search("짜장밥")["unavailable"])
+    capped = search("짜장면 5천원 이하")["unavailable"]
+    assert capped and all(e["matched_menu_price"] <= 5000 for e in capped)

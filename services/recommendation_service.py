@@ -19,7 +19,7 @@ SORT_KEYS = {
 
 REGION_WORD = re.compile(
     r"(?<![가-힣])(" + "|".join((*REGION_ALIASES, *REGIONS))
-    + r")(?:특별자치도|특별자치시|특별시|광역시|도|시)?(?:에서(?:는)?|\s*지역(?:에서|의)?|의|(?=\s|$))"
+    + r")(?:특별자치도|특별자치시|특별시|광역시|도|시)?(?:에서(?:는)?|에(?:는)?(?=\s|$)|\s*지역(?:에서|의)?|의|(?=\s|$))"
 )
 PRICE_REQUESTS = {
     "minimum_order": re.compile(r"(?:배달\s*)?(?:최소\s*주문(?:\s*금액)?|최소\s*금액)(?:이|이?\s*제일)?\s*(?:낮은|낮게|싼|적은|낮은\s*순)"),
@@ -121,6 +121,8 @@ def recommend(catalog, query, region=None, category=None, budget=None, sort=None
         minimum = store["minimum"]
         if profile_hits:
             matched.sort(key=lambda m: len(profile_hits.get(m["menu_id"], ())), reverse=True)
+        elif sort == "total_price" and minimum is None:
+            matched.sort(key=lambda menu: menu["lowest"] or float("inf"))
         summary = restaurant_summary(store, matched if matched else None)
         best_profile_score = max((len(profile_hits[i]) for i in selected if i in profile_hits), default=0)
         core_ids = {menu_id for menu_id, (_, _, _, core) in selected.items()
@@ -131,6 +133,10 @@ def recommend(catalog, query, region=None, category=None, budget=None, sort=None
             minimum, cap, single_main=single_main,
         )
         if order is None:
+            if minimum is None and cap is not None and matched and all(
+                m["lowest"] is not None and m["lowest"] > cap for m in matched
+            ):
+                continue
             if minimum is None:
                 status = "minimum_unknown"
             elif cap is not None and (minimum > cap or (matched and all(
@@ -143,7 +149,8 @@ def recommend(catalog, query, region=None, category=None, budget=None, sort=None
                 status = "price_unknown"
             else:
                 status = "no_combination"
-            entry = {"restaurant": summary, "status": status}
+            entry = {"restaurant": summary, "status": status,
+                     "matched_menu_price": min((m["lowest"] for m in matched if m["lowest"]), default=None)}
             if home:
                 entry["matched_choices"] = profile_hits.get(matched[0]["menu_id"], []) if matched else []
             unavailable.append(entry)
@@ -181,6 +188,8 @@ def recommend(catalog, query, region=None, category=None, budget=None, sort=None
     results.sort(key=SORT_KEYS[sort])
     if home:
         unavailable.sort(key=lambda entry: -len(entry["matched_choices"]))
+    elif sort == "total_price":
+        unavailable.sort(key=lambda entry: entry["matched_menu_price"] or float("inf"))
     return {
         "success": True, "mode": "local", "view": "feed" if home else "search",
         "notice": "메뉴명과 분류를 바탕으로 조건을 적용했어요. 표기에 없는 재료는 가게에 확인해 주세요.",

@@ -1,5 +1,6 @@
 """Build the SQLite and browser catalogs from Daegu Food and delivery snapshots."""
 import argparse
+import csv
 from datetime import datetime, timezone
 import html
 import json
@@ -100,6 +101,18 @@ def save_store(db, category, store, menus):
     )
 
 
+def import_chungbuk_menus(db):
+    source = ROOT / "data" / "chungbuk_goodprice_20260923.csv"
+    position = db.execute("SELECT COALESCE(MAX(source_position), 0) FROM stores").fetchone()[0]
+    with source.open(encoding="utf-8", newline="") as handle:
+        for index, row in enumerate(csv.DictReader(handle), position + 1):
+            address = row["주소(도로명 주소)"]
+            amount = int(row["가격"].replace(",", ""))
+            store = (f"chungbuk-goodprice-20260923-{row['연번']}", row["업소명"], address,
+                     region_of(address), None, None, None, index)
+            save_store(db, "중식", store, [(row["주요품목"], f"{amount:,}원", amount)])
+
+
 def import_rows(db, rows, delivery_rows, retrieved_at):
     db.executescript(SCHEMA)
     db.executemany("INSERT INTO metadata VALUES (?, ?)", [
@@ -194,6 +207,7 @@ def main():
         db.execute("PRAGMA foreign_keys = ON")
         with db:
             import_rows(db, rows, delivery_rows, fetched.isoformat(timespec="seconds"))
+            import_chungbuk_menus(db)
         catalog = read_catalog(db)
     finally:
         db.close()
