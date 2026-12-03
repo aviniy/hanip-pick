@@ -19,16 +19,33 @@ def signup(client, username):
     return {"X-CSRF-Token": res.json["csrf_token"]}
 
 
+def published_jjajang_ids(response):
+    ids = set()
+    for order in response["results"]:
+        store = order["restaurant"]
+        if store["id"].startswith("chungbuk-goodprice-") and any(
+            dish_group(line["name"], store["category"]) == "짜장면" for line in order["menus"]
+        ):
+            ids.add(store["id"])
+    for entry in response["unavailable"]:
+        store = entry["restaurant"]
+        if store["id"].startswith("chungbuk-goodprice-") and any(
+            dish_group(menu["label"], store["category"]) == "짜장면" for menu in store["menus"]
+        ):
+            ids.add(store["id"])
+    return ids
+
+
 def test_personal_library_and_demo_checkout(app):
     first, other = app.test_client(), app.test_client()
     assert first.get("/api/account/library").status_code == 401
     headers = signup(first, "first_demo")
     other_headers = signup(other, "other_demo")
-    store = next(s for s in first.get("/api/restaurants?region=충북").json["restaurants"] if s["name"] == "찌개대장")
-    sid = store["id"]
+    sid = "coupangeats-1092476"
     detail = first.get("/api/restaurants/" + sid).json["restaurant"]
-    menu = next(m for m in detail["menus"] if m["orderable"] and m["lowest"] >= store["minimum"])
-    cheap = next(m for m in detail["menus"] if m["orderable"] and m["lowest"] < store["minimum"])
+    assert detail["name"] == "찌개대장"
+    menu = next(m for m in detail["menus"] if m["orderable"] and m["lowest"] >= detail["minimum"])
+    cheap = next(m for m in detail["menus"] if m["orderable"] and m["lowest"] < detail["minimum"])
     root = "/api/account/"
     assert first.put(root+"favorite", json={"store_id": sid, "saved": True}).status_code == 403
     for _ in range(2):
@@ -58,16 +75,16 @@ def test_pass_applies_only_to_todays_feed(app, monkeypatch):
     root = "/api/account/"
     search = lambda: client.post("/api/recommend", json={"query": "짜장면", "region": "충북"}).json
     before = search()
-    store = before["unavailable"][0]["restaurant"]
+    store = client.get("/api/restaurants/chungbuk-goodprice-20260923-38").json["restaurant"]
     data = {"store_id": store["id"], "menu_id": store["menus"][0]["menu_id"]}
     assert client.put(root+"pass", headers=h, json=data).json["passes"] == ["짜장면"]
-    feed = lambda: client.get("/api/feed?region=충북&category=중식").json
-    assert not feed()["unavailable"] and search() == before
+    feed = lambda: published_jjajang_ids(client.get("/api/feed?region=충북&category=중식").json)
+    assert not feed() and search() == before
     assert client.put(root+"pass", headers=h, json={"restore": "짜장면"}).json["passes"] == []
-    assert feed()["unavailable"]
+    assert store["id"] in feed()
     client.put(root+"pass", headers=h, json=data)
     monkeypatch.setattr("services.demo.korea_day", lambda: "2100-01-01")
-    assert client.get(root+"library").json["passes"] == [] and feed()["unavailable"]
+    assert client.get(root+"library").json["passes"] == [] and store["id"] in feed()
 
 
 def test_orders_update_only_the_owners_enabled_recommendations(app):
@@ -79,12 +96,13 @@ def test_orders_update_only_the_owners_enabled_recommendations(app):
     root = "/api/account/"
     state = lambda: client.get(root+"library").json
     change = lambda payload: client.put(root+"repeat-filter", json=payload, headers=h).json["repeat"]
-    feed = lambda c: c.get("/api/feed?region=충북&category=중식").json["unavailable"]
+    feed = lambda c: published_jjajang_ids(c.get("/api/feed?region=충북&category=중식").json)
     before = feed(client)
-    store = next(e["restaurant"] for e in before if e["restaurant"]["name"] == "대동관")
+    store = client.get("/api/restaurants/chungbuk-goodprice-20260923-38").json["restaurant"]
+    assert store["name"] == "대동관" and store["id"] in before
     address = "한입시 시연로 12"
     client.put(root+"address", json={"address":address}, headers=h)
-    payload = {"store_id":store["id"], "order_id":"a"*32, "address":address, "quantities":{store["menus"][0]["menu_id"]: 2}}
+    payload = {"store_id":store["id"], "order_id":"a"*32, "address":address, "quantities":{store["menus"][0]["menu_id"]: 3}}
     place = lambda token: client.post(root+"orders", json={**payload, "order_id": token*32}, headers=h).json
     assert state()["repeat"] == {"enabled": True, "dishes": []}
     assert client.put(root+"repeat-filter", json={"enabled":False}).status_code == 403
@@ -92,7 +110,8 @@ def test_orders_update_only_the_owners_enabled_recommendations(app):
     result = place("a")
     assert result["repeat"]["dishes"] == ["짜장면"] and len(feed(client)) == 0
     assert feed(other) == before and not other.get(root+"library").json["repeat"]["dishes"]
-    assert client.post("/api/recommend", json={"region":"충북", "query":"자장면"}).json["unavailable"]
+    explicit = client.post("/api/recommend", json={"region":"충북", "query":"자장면"}).json
+    assert store["id"] in published_jjajang_ids(explicit)
     assert change({"enabled":False}) == {"enabled":False, "dishes":["짜장면"]} and feed(client) == before
     assert change({"enabled":True})["dishes"] == ["짜장면"] and not feed(client)
     assert change({"restore":"짜장면"})["dishes"] == [] and feed(client) == before

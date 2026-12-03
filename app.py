@@ -36,6 +36,13 @@ def optional_text(value, field, limit=80):
     raise InvalidInput(f"{field}은(는) {limit}자 이내의 문자열이어야 합니다.")
 
 
+def verified_filter():
+    value = request.args.get("verified", "0")
+    if value not in ("0", "1"):
+        raise InvalidInput("최소 주문금액 확인 여부는 0 또는 1로 입력해 주세요.")
+    return value == "1"
+
+
 def json_object():
     payload = request.get_json()
     if not isinstance(payload, dict):
@@ -147,8 +154,22 @@ def create_app(database=None, accounts_database=None):
     def restaurants():
         region = optional_text(request.args.get("region"), "region")
         category = optional_text(request.args.get("category"), "category")
-        stores = catalog.restaurants(region, category)
-        return jsonify(success=True, restaurants=[restaurant_summary(store) for store in stores])
+        sort = request.args.get("sort", "default")
+        if sort not in ("default", "name", "price", "minimum"):
+            raise InvalidInput("지원하지 않는 가게 목록 정렬 방식입니다.")
+        verified = verified_filter()
+        store_ids = request.args.getlist("id")
+        if len(store_ids) > 100 or any(not optional_text(key, "id", 160) for key in store_ids):
+            raise InvalidInput("가게 ID는 한 번에 100개까지 지정할 수 있습니다.")
+        try:
+            page = int(request.args.get("page", 1))
+            limit = int(request.args.get("limit", 100))
+        except ValueError:
+            raise InvalidInput("페이지와 페이지 크기는 정수로 입력해 주세요.") from None
+        if page < 1 or not 1 <= limit <= 100:
+            raise InvalidInput("페이지는 1 이상, 페이지 크기는 1~100으로 입력해 주세요.")
+        listing = catalog.restaurant_page(region, category, store_ids or None, verified, sort, page, limit)
+        return jsonify(success=True, **listing)
 
     @app.get("/api/restaurants/<restaurant_id>")
     def restaurant(restaurant_id):
@@ -176,8 +197,11 @@ def create_app(database=None, accounts_database=None):
         sort = payload.get("sort")
         if "sort" in payload and (not isinstance(sort, str) or sort not in SORT_KEYS):
             raise InvalidInput("지원하지 않는 정렬 방식입니다.")
+        verified = payload.get("verified", False)
+        if type(verified) is not bool:
+            raise InvalidInput("최소 주문금액 확인 여부를 선택해 주세요.")
         try:
-            data = recommend(catalog, query, region, category, budget, sort)
+            data = recommend(catalog, query, region, category, budget, sort, verified_only=verified)
         except ValueError as error:
             raise InvalidInput(str(error)) from error
         response = jsonify(data)
@@ -201,7 +225,7 @@ def create_app(database=None, accounts_database=None):
             catalog, None, region, category,
             choices=json.loads(account["taste_choices"]) if account else {},
             preference=account["preference"] if account else "",
-            passes=passes, repeat_dishes=ordered,
+            passes=passes, repeat_dishes=ordered, verified_only=verified_filter(),
         ))
         response.cache_control.no_store = True
         response.vary.add("Cookie")

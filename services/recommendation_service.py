@@ -4,6 +4,7 @@ import re
 
 from import_catalog import REGIONS, REGION_ALIASES
 from recommend_combinations import best_order, valid_order_price
+from services.catalog_search import candidate_stores
 from services.database_service import restaurant_summary
 from services.food_preferences import matched_choices
 from services.semantic_search import closest_intent, embedding, similar_menus
@@ -104,17 +105,19 @@ def dish_group(label, category):
     return next((parent for parent in FOOD_TAGS[dish].related if FOOD_TAGS[parent].field == "menus"), dish)
 
 
-def recommend(catalog, query, region=None, category=None, budget=None, sort=None, *, choices=None, preference="", passes=(), repeat_dishes=()):
+def recommend(catalog, query, region=None, category=None, budget=None, sort=None, *, choices=None, preference="", passes=(), repeat_dishes=(), verified_only=False):
     home = query is None
     food_query, named_region, price_sort = search_context(query or "")
     food_query, people, per_budget = group_request(food_query)
     region = named_region or region
     sort = sort or price_sort or "recommended"
-    stores = catalog.restaurants(region, category)
     taste = analyze_taste(ANY_MEAL.sub(" ", food_query))
     single_main = bool(SINGLE_MAIN.search(food_query))
     group_cap = min(MAX_BUDGET, per_budget * people) if per_budget is not None else None
     cap = min((value for value in (budget, taste.budget, group_cap) if value is not None), default=None)
+    stores, selection_limited = candidate_stores(
+        catalog, region, category, None if home else food_query, taste, sort, cap, choices, preference, verified_only,
+    )
     broad = home or people > 1 or cap is not None or bool(taste.excluded or taste.excluded_literals or price_sort or named_region or ANY_MEAL.search(food_query))
     related = {}
     context = taste.literal
@@ -248,7 +251,7 @@ def recommend(catalog, query, region=None, category=None, budget=None, sort=None
         "success": True, "mode": "local", "view": "feed" if home else "search",
         "notice": "메뉴명과 분류를 바탕으로 조건을 적용했어요. 표기에 없는 재료는 가게에 확인해 주세요.",
         "budget": cap, "people": people, "per_person_budget": per_budget, "region": region, "sort": sort, "analysis": taste.as_dict(),
-        "results": results, "unavailable": unavailable,
+        "results": results, "unavailable": unavailable, "selection_limited": selection_limited,
     }
 
 

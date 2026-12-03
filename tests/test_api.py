@@ -238,8 +238,9 @@ def test_scores_prices_and_sorting_are_deterministic(client, sort, sort_key):
 
 def test_actual_snapshot_retains_menu_references(tmp_path):
     client = create_app(accounts_database=tmp_path / "accounts.sqlite3").test_client()
-    restaurants = client.get("/api/restaurants").json["restaurants"]
-    assert len(restaurants) == 545
+    listing = client.get("/api/restaurants").json
+    assert listing["total"] == 63718
+    assert 0 < len(listing["restaurants"]) < listing["total"]
     result = client.post("/api/recommend", json={"query": "제육볶음", "region": "부산"}).json
     assert result["results"]
     for order in result["results"]:

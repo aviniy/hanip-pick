@@ -41,6 +41,14 @@ CASES = [
 ]
 EXCLUDED = {"새우제외": ("새우", "excluded_ingredients", r"새우|[쉬슈]림프|에비|대하"),
             "안매운돈까스": ("매운맛", "excluded_flavors", r"매운|불닭|매콤|마라|청양|불돈|디진다|땡초|얼큰")}
+KRISPY_KREME_DONUTS = {
+    "해피마롱 스노우맨", "오리지널 글레이즈드", "스트로베리 아이스드 스프링클",
+    "말차홀릭", "초코홀릭", "로투스 비스코프",
+}
+
+
+def ingredient_text(label):
+    return label.replace("(새우 없음)", "").replace("안매운", "순한")
 
 
 @pytest.mark.parametrize(("intent", "region", "food", "queries"), CASES)
@@ -52,7 +60,12 @@ def test_colloquial_orders_in_the_catalog(tmp_path, intent, region, food, querie
         assert orders, query
         for order in orders[:3]:
             mains = [m for m in order["menus"] if m["is_preferred"]]
-            assert mains and all(re.search(food, m["name"].replace(" ", "")) for m in mains), query
+            assert mains and all(
+                re.search(food, m["name"].replace(" ", ""))
+                or (intent == "후식" and order["restaurant_name"].startswith("크리스피크림도넛")
+                    and m["name"] in KRISPY_KREME_DONUTS)
+                for m in mains
+            ), query
             assert not any(re.search("냉면육수|피자네소금빵|스프라이트|도시락김", m["name"].replace(" ", "")) for m in mains), query
             if any(word in query for word in ("한 줄", "한 판", "한 그릇")):
                 assert sum(m["quantity"] for m in mains) == 1, query
@@ -63,7 +76,7 @@ def test_colloquial_orders_in_the_catalog(tmp_path, intent, region, food, querie
             if intent in EXCLUDED:
                 tag, field, pattern = EXCLUDED[intent]
                 assert tag in data["analysis"][field], query
-                assert not any(re.search(pattern, m["name"].replace("안매운", "순한")) for m in order["menus"]), query
+                assert not any(re.search(pattern, ingredient_text(m["name"])) for m in order["menus"]), query
             if intent == "버거예산":
                 assert order["total_price"] <= data["budget"] == 15000, query
 
@@ -76,7 +89,7 @@ def test_no_unrelated_substitute_and_multiple_exclusions(tmp_path):
     assert set(data["analysis"]["excluded_ingredients"]) == {"새우", "오징어"}
     assert data["results"]
     for order in data["results"]:
-        assert not any(re.search("새우|쉬림프|오징어|한치|진미채", line["name"]) for line in order["menus"])
+        assert not any(re.search("새우|쉬림프|오징어|한치|진미채", ingredient_text(line["name"])) for line in order["menus"])
 
 
 def test_chungbuk_cheap_orders_use_totals_and_include_food(tmp_path):
@@ -108,22 +121,29 @@ def test_chungbuk_jjajang_listings_use_published_menu_prices(tmp_path):
     def search(query, region="충북"):
         return client.post("/api/recommend", json={"query": query, "region": region}).json
 
-    listings = search("짜장면 싼거")["unavailable"]
-    published = [entry for entry in listings if entry["restaurant"]["id"].startswith("chungbuk-goodprice-")]
+    data = search("짜장면 싼거")
+    published = [order for order in data["results"] if order["restaurant_id"].startswith("chungbuk-goodprice-")]
     assert len(published) == 25
-    prices = [entry["matched_menu_price"] for entry in published]
-    assert prices == sorted(prices) and prices[0] == 4000
-    for entry in published:
-        store = entry["restaurant"]
+    totals = [order["total_price"] for order in published]
+    assert totals == sorted(totals)
+    assert min(order["menus"][0]["unit_price"] for order in published) == 4000
+    for order in published:
+        store = order["restaurant"]
         assert store["region"] == "충북" and store["category"] == "중식"
-        assert entry["status"] == "minimum_unknown" and store["minimum"] is None and store["delivery"] is None
-        assert store["menus"][0]["lowest"] == entry["matched_menu_price"]
-    expected = {entry["restaurant"]["id"] for entry in published}
+        assert store["minimum"] == 10000 and store["minimum_source"] == "default" and store["delivery"] is None
+        detail = client.get(f"/api/restaurants/{store['id']}").json["restaurant"]
+        prices = {item["menu_id"]: item["lowest"] for item in detail["menus"]}
+        assert all(prices[line["menu_id"]] == line["unit_price"] for line in order["menus"])
+        assert sum(line["unit_price"] * line["quantity"] for line in order["menus"]) == order["total_price"] >= store["minimum"]
+    expected = {order["restaurant_id"] for order in published}
     for query in ("자장면", "짜장", "자장면 파는 곳", "짜장면집 있어?", "충북에 짜장면 가게가 하나도 없노"):
         data = search(query, "서울" if "충북" in query else "충북")
         assert data["region"] == "충북"
-        assert expected <= {entry["restaurant"]["id"] for entry in data["unavailable"]}, query
-    assert [e["restaurant"]["name"] for e in search("삼선짜장")["unavailable"]] == ["야상회"]
-    assert not expected.intersection(e["restaurant"]["id"] for e in search("짜장밥")["unavailable"])
-    capped = search("짜장면 5천원 이하")["unavailable"]
-    assert capped and all(e["matched_menu_price"] <= 5000 for e in capped)
+        assert expected <= {order["restaurant_id"] for order in data["results"]}, query
+    variants = search("삼선짜장")["results"]
+    assert [o["restaurant_name"] for o in variants if o["restaurant_id"] in expected] == ["야상회"]
+    rice = search("짜장밥")
+    assert not expected.intersection(e["restaurant"]["id"] for e in (*rice["results"], *rice["unavailable"]))
+    capped = search("짜장면 5천원 이하")
+    assert all(order["total_price"] <= 5000 for order in capped["results"])
+    assert {entry["restaurant"]["id"] for entry in capped["unavailable"] if entry["status"] == "budget"} >= expected

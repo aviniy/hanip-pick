@@ -87,6 +87,25 @@ def best_order(items, minimum, budget=None, *, single_main=False, people=1):
     if not items or not items[0][3]:
         return None
 
+    # 인원수만큼 가장 저렴한 핵심 메뉴를 담아 최소금액을 넘기면 최저 합계가 이미 정해진다.
+    # 동가 메뉴는 모두 남겨 아래에서 기존 점수와 반복 수 기준으로 동률을 결정한다.
+    remaining, core_floor = people, 0
+    for _, price, _, core in items:
+        if not core:
+            break
+        take = min(remaining, 1 if single_main else MAX_QUANTITY)
+        core_floor += price * take
+        remaining -= take
+        if not remaining:
+            if budget is not None and core_floor > budget:
+                return None
+            if core_floor >= minimum:
+                items = [item for item in items if item[3] and item[1] <= price]
+                budget = core_floor
+            break
+    if remaining:
+        return None
+
     # 처음 최소 금액에 도달하는 주문은 직전 합계 + 가장 비싼 메뉴 이하이다.
     limit = minimum - 1 + people * max(item[1] for item in items)
     if budget is not None:

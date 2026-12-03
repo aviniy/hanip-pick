@@ -1,6 +1,6 @@
 "use strict";
 
-function installDelivery({ accounts, api, element, won, render, stores, refreshFeed, enabled }) {
+function installDelivery({ accounts, api, element, won, render, minimumLabel, refreshFeed, enabled }) {
   const id = name => document.getElementById(name);
   const dialog = id("delivery-dialog");
   const body = id("delivery-body");
@@ -162,7 +162,7 @@ function installDelivery({ accounts, api, element, won, render, stores, refreshF
         if (next) library.favorites.push(store.id);
         controls();
         render();
-        if (view === "favorites") favorites();
+        if (view === "favorites") await favorites();
       } finally {
         if (owner === epoch) inFlight.delete(store.id);
         node.disabled = false;
@@ -205,10 +205,24 @@ function installDelivery({ accounts, api, element, won, render, stores, refreshF
     return button(recommendation ? "조합 주문" : "배달", "order-action", () => member(() => checkout(store, recommendation)));
   }
 
-  function favorites() {
+  async function favorites() {
     show("favorites", "찜한 매장");
-    const saved = stores().filter(s => library.favorites.includes(s.id));
-    if (!saved.length) body.append(element("p", "quiet", "가게 옆의 ♡ 찜을 누르면 여기에 모여요."));
+    const current = version;
+    const ids = library.favorites;
+    if (!ids.length) {
+      body.append(element("p", "quiet", "가게 옆의 ♡ 찜을 누르면 여기에 모여요."));
+      return;
+    }
+    body.append(element("p", "quiet", "찜한 매장 불러오는 중…"));
+    const saved = [];
+    for (let start = 0; start < ids.length; start += 25) {
+      const params = new URLSearchParams(ids.slice(start, start + 25).map(key => ["id", key]));
+      const page = await api(`/api/restaurants?${params}`);
+      if (version !== current || !dialog.open) return;
+      saved.push(...page.restaurants);
+    }
+    body.replaceChildren();
+    if (!saved.length) body.append(element("p", "quiet", "현재 목록에서 찜한 매장을 찾을 수 없어요."));
     for (const s of saved) {
       const row = element("section", "saved-row");
       row.append(element("h3", "", s.name), element("p", "quiet", s.address), favoriteButton(s),
@@ -286,7 +300,7 @@ function installDelivery({ accounts, api, element, won, render, stores, refreshF
       if (byId.has(m.menu_id)) quantities[m.menu_id] = m.quantity;
     }
     body.replaceChildren();
-    body.append(element("p", "quiet", restaurant.minimum ? `배달 최소 주문 ${won(restaurant.minimum)}` : "배달 최소 주문금액 미확인"));
+    body.append(element("p", "quiet", minimumLabel(restaurant)));
     if (!menus.length) { body.append(element("p", "quiet", "가격이 확정된 주문 가능 메뉴가 없어요.")); return; }
     const basket = element("section", "basket-items");
     basket.setAttribute("aria-label", "담은 메뉴 수정");

@@ -57,6 +57,13 @@ def test_price_takes_precedence_then_score_count_and_repetition():
     assert best_order(items, 10000, 9999) is None
 
 
+def test_group_price_floor_preserves_score_and_quantity_ties():
+    items = [('a', 4000, 70, True), ('b', 5000, 30, True), ('c', 5000, 80, True),
+             ('d', 5000, 90, True), ('e', 5000, 95, True), ('side', 1000, 100, False)]
+    assert best_order(items, 10000, people=6) == (27000, 335, {'a': 3, 'c': 1, 'd': 1, 'e': 1})
+    assert best_order(items, 10000, 26999, people=6) is None
+
+
 @pytest.mark.parametrize(("label", "text", "price", "expected"), [
     ("삼겹살", "8,000원", 8000, True),
     ("삼겹살", "8,000~10,000원", 8000, False),
