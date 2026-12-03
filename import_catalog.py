@@ -17,6 +17,11 @@ SOURCE = "https://www.daegufood.go.kr/kor/api/tasty.html"
 REFERENCE = "https://www.data.go.kr/data/15057236/openapi.do"
 DISTRICT = "중구"
 DEFAULT_MINIMUM_WON = 10_000
+VERIFIED_MINIMUM = "d.store_id IS NOT NULL AND s.minimum_order_won IS NOT NULL"
+MINIMUM_COLUMNS = f"""
+    COALESCE(s.minimum_order_won, {DEFAULT_MINIMUM_WON}) AS minimum,
+    CASE WHEN {VERIFIED_MINIMUM} THEN 'verified' ELSE 'default' END AS minimum_source
+"""
 REGIONS = ("서울", "부산", "대구", "인천", "광주", "대전", "울산", "세종", "경기",
            "강원", "충북", "충남", "전북", "전남", "경북", "경남", "제주")
 REGION_ALIASES = {
@@ -147,12 +152,6 @@ def import_rows(db, rows, delivery_rows, retrieved_at):
                     row["checked_at"], row.get("search_area")))
 
 
-def minimum_source(minimum, channel):
-    if minimum is None:
-        return "unknown"
-    return "verified" if channel else "default"
-
-
 def read_catalog(db):
     db.row_factory = sqlite3.Row
     metadata = dict(db.execute("SELECT key, value FROM metadata"))
@@ -161,10 +160,11 @@ def read_catalog(db):
     store_filter = " WHERE s.source_position <= ?" if params else ""
     child_filter = " WHERE store_id IN (SELECT id FROM stores s" + store_filter + ")" if params else ""
     stores = {}
-    query = """
+    query = f"""
         SELECT s.id, s.name, c.name AS category, s.address, s.region, s.hours, s.telephone,
-               s.minimum_order_won AS minimum
+               {MINIMUM_COLUMNS}
         FROM stores s JOIN categories c ON s.category_id = c.id
+        LEFT JOIN delivery_sources d ON d.store_id = s.id
     """
     for row in db.execute(query + store_filter + " ORDER BY s.source_position, s.id", params):
         stores[row["id"]] = {**dict(row), "menus": []}
@@ -177,10 +177,7 @@ def read_catalog(db):
         store = stores[source.pop("store_id")]
         store["delivery"] = source
     for store in stores.values():
-        channel = store.get("delivery", {}).get("channel")
-        store["minimum_source"] = minimum_source(store["minimum"], channel)
-        if store["minimum"] is not None:
-            store["combinations"] = combinations_by_menu(store["menus"], store["minimum"])
+        store["combinations"] = combinations_by_menu(store["menus"], store["minimum"])
     region_names = {store["region"] for store in stores.values()}
     return {"metadata": metadata,
             "regions": [region for region in (*REGIONS, "지역 미확인") if region in region_names],

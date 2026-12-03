@@ -18,8 +18,6 @@ const excessOption = sortField.querySelector('option[value="excess"]');
 const totalOption = sortField.querySelector('option[value="total"]');
 const relevanceOption = sortField.querySelector('option[value="relevance"]');
 const regionField = document.querySelector("#region");
-const deliveryFilter = document.querySelector("#delivery-only");
-const deliveryCount = document.querySelector("#delivery-count");
 const pagination = document.querySelector("#pagination");
 const dialog = document.querySelector("#info");
 const dialogBody = document.querySelector("#dialog-body");
@@ -59,8 +57,7 @@ function menuRow(menu, matched = false) {
 }
 
 function minimumLabel(store) {
-  const price = store.minimum === null ? "정보 없음" : won(store.minimum);
-  return `배달 최소 주문 · ${price}${store.minimum !== null && !store.delivery ? " (기본값)" : ""}`;
+  return `배달 최소 주문 · ${won(store.minimum)}`;
 }
 
 async function api(path, options) {
@@ -91,7 +88,7 @@ function fillDetails(store, preferred, menuError = "") {
     phone.href = `tel:${store.telephone.replace(/[^+\d]/g, "")}`;
     info.append(phone);
   }
-  info.append(element("p", store.delivery ? "minimum verified" : "", minimumLabel(store)));
+  info.append(element("p", "minimum", minimumLabel(store)));
   if (!staticOnly && store.menus.length) info.append(delivery.orderButton(store));
   for (const item of store.menu_sources || []) {
     let url;
@@ -174,8 +171,7 @@ function recommendationMenus(recommendation, store) {
 }
 
 function priceColumn(store, recommendation) {
-  const minimumName = store.minimum !== null && !store.delivery ? "최소 주문 (기본값)" : "최소 주문";
-  const prices = [[minimumName, store.minimum === null ? "정보 없음" : won(store.minimum), ""]];
+  const prices = [["최소 주문", won(store.minimum), ""]];
   if (recommendation) {
     const total = recommendation.total_price ?? recommendation.total;
     const excess = recommendation.excess_price ?? recommendation.excess;
@@ -315,11 +311,8 @@ function render() {
     const score = store => recommendations.get(store.id)?.match_score ?? statuses.get(store.id)?.matched_choices.length ?? 0;
     matching.sort((a, b) => score(b) - score(a));
   }
-  const withDelivery = matching.filter(store => store.delivery && store.minimum !== null);
-  deliveryCount.textContent = `${amountFormat.format(listing?.verified_total ?? withDelivery.length)}곳`;
   renderCategories(home ? [] : response?.results ?? []);
-  const available = deliveryFilter.checked ? withDelivery : matching;
-  const filtered = state.resultCategory ? available.filter(store => store.category === state.resultCategory) : available;
+  const filtered = state.resultCategory ? matching.filter(store => store.category === state.resultCategory) : matching;
   if (staticOnly && state.query) {
     for (const store of filtered) {
       const choice = recommend(store);
@@ -380,16 +373,8 @@ function render() {
     storeRow(store, recommendations.get(store.id), statuses.get(store.id))));
   if (!filtered.length && !state.pending && !state.error) {
     const empty = element("p", "empty");
-    const beforeVerifiedFilter = listing?.unfiltered_total ?? matching.length;
-    if (deliveryFilter.checked && beforeVerifiedFilter && !withDelivery.length) {
-      const showAll = element("button", "details", `가게 ${amountFormat.format(beforeVerifiedFilter)}곳 보기`);
-      showAll.type = "button";
-      showAll.addEventListener("click", () => deliveryFilter.click());
-      empty.append(element("strong", "", "배달 최소 주문금액을 확인한 가게가 없어요."), showAll);
-    } else {
-      empty.append(element("strong", "", state.query ? "검색 결과 없음" : "표시할 가게 없음"),
-        document.createTextNode(state.query ? "검색어나 지역을 바꿔 보세요." : "지역이나 음식 종류를 바꿔 보세요."));
-    }
+    empty.append(element("strong", "", state.query ? "검색 결과 없음" : "표시할 가게 없음"),
+      document.createTextNode(state.query ? "검색어나 지역을 바꿔 보세요." : "지역이나 음식 종류를 바꿔 보세요."));
     grid.append(empty);
   }
 
@@ -453,8 +438,7 @@ async function search(scroll = false, page = 1, keepResultCategory = false) {
   try {
     const filters = { region: regionField.value, category: categoryField.value };
     if (!state.query && !home) {
-      const params = new URLSearchParams({ ...filters, page, limit: pageSize, sort: sortField.value,
-        verified: deliveryFilter.checked ? "1" : "0" });
+      const params = new URLSearchParams({ ...filters, page, limit: pageSize, sort: sortField.value });
       const listing = await api(`/api/restaurants?${params}`, { signal: controller.signal });
       if (!controller.signal.aborted) {
         state.listing = listing;
@@ -462,13 +446,12 @@ async function search(scroll = false, page = 1, keepResultCategory = false) {
       }
       return;
     }
-    const feedFilters = { ...filters, verified: deliveryFilter.checked ? "1" : "0" };
-    const result = home ? await api(`/api/feed?${new URLSearchParams(feedFilters)}`, {
+    const result = home ? await api(`/api/feed?${new URLSearchParams(filters)}`, {
       signal: controller.signal, cache: "no-store",
     }) : await api("/api/recommend", {
       method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
       body: JSON.stringify({
-        query: state.rawQuery, ...filters, verified: deliveryFilter.checked,
+        query: state.rawQuery, ...filters,
         sort: { minimum: "minimum_order", excess: "excess_price", total: "total_price",
           relevance: "relevance" }[sortField.value],
       }),
@@ -518,13 +501,11 @@ regionField.addEventListener("change", () => {
   search();
 });
 categoryField.addEventListener("change", () => search());
-for (const field of [deliveryFilter, sortField]) {
-  field.addEventListener("change", () => {
-    state.page = 1;
-    if (!staticOnly && (field === deliveryFilter || state.query || !state.response)) search(false, 1, true);
-    else render();
-  });
-}
+sortField.addEventListener("change", () => {
+  state.page = 1;
+  if (!staticOnly && (state.query || !state.response)) search(false, 1, true);
+  else render();
+});
 dialog.addEventListener("click", (event) => {
   if (event.target === dialog) dialog.close();
 });

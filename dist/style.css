@@ -116,9 +116,6 @@ h1, h2, h3, p, dl, dd { margin: 0; }
   text-overflow: ellipsis; font-size: .85rem;
 }
 .filter-field select { width: auto; max-width: 100%; }
-.delivery-filter { display: flex; align-items: center; gap: 6px; margin-left: auto; font-size: .83rem; color: var(--muted); cursor: pointer; }
-.delivery-filter input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
-.delivery-filter strong { font-weight: 700; color: var(--ink); }
 .search-feedback { margin-top: 8px; color: var(--muted); font-size: .83rem; overflow-wrap: anywhere; }
 #results { margin-top: 26px; scroll-margin-top: 15px; min-width: 0; }
 .results-head, .results-head > div { display: flex; align-items: baseline; gap: 10px; }
@@ -168,7 +165,7 @@ h1, h2, h3, p, dl, dd { margin: 0; }
 }
 .store-details:hover { border-color: var(--ink); }
 .order-action { color: white; background: var(--accent); border-color: var(--accent); }
-.minimum.verified { color: var(--accent); font-weight: 650; }
+.dialog-meta .minimum { color: var(--accent); font-weight: 650; }
 
 .empty {
   padding: 26px 10px;
@@ -420,7 +417,6 @@ dialog::backdrop { background: #29221875; }
   .filter-field { gap: 4px; }
   .filter-field > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .filter-field select { min-height: 36px; }
-  .delivery-filter { margin-left: 0; min-height: 32px; }
   #results { margin-top: 20px; }
   .results-head { gap: 4px; margin-bottom: 9px; }
   .results-head h2 { font-size: 1.3rem; }

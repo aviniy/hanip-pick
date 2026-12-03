@@ -79,13 +79,15 @@ def test_invalid_http_body_and_database_errors(client, tmp_path):
     assert not missing.exists()
 
 
-def test_literal_search_unknown_minimum_and_no_results(client):
+def test_literal_search_default_minimum_and_no_results(client):
     result = client.post("/api/recommend", json={"query": "삼겹살"}).json
     assert result["mode"] == "local"
-    assert [combo["restaurant_id"] for combo in result["results"]] == ["first"]
-    assert result["results"][0]["total_price"] == 10000
-    assert result["unavailable"][0]["status"] == "minimum_unknown"
-    assert result["unavailable"][0]["restaurant"]["minimum"] is None
+    orders = {combo["restaurant_id"]: combo for combo in result["results"]}
+    assert set(orders) == {"first", "unknown"}
+    assert orders["first"]["total_price"] == 10000
+    assert orders["unknown"]["minimum_order"] == 10000
+    assert orders["unknown"]["total_price"] == 18000
+    assert not result["unavailable"]
     exact = client.post("/api/recommend", json={"query": "비밀 정식"}).json
     assert exact["results"][0]["menus"][0]["name"] == "비밀 정식"
     chicken = client.post("/api/recommend", json={"query": "원조치킨"}).json
@@ -150,7 +152,7 @@ def test_exclusion_synonyms_and_budget_are_applied_before_optimization(client):
     capped = client.post("/api/recommend", json={**request, "budget": 9000}).json
     assert capped["budget"] == 9000
     assert not capped["results"]
-    assert [item["status"] for item in capped["unavailable"]] == ["budget", "minimum_unknown"]
+    assert [item["status"] for item in capped["unavailable"]] == ["budget", "budget"]
 
 
 @pytest.mark.parametrize("query", [
@@ -224,7 +226,7 @@ def test_scores_prices_and_sorting_are_deterministic(client, sort, sort_key):
     request = {"query": "해산물 빼고 고기 먹고 싶은데 매운 건 싫어", "sort": sort}
     response = client.post("/api/recommend", json=request).json
     orders = response["results"]
-    assert {order["restaurant_id"] for order in orders} == {"first", "second"}
+    assert {order["restaurant_id"] for order in orders} == {"first", "second", "unknown"}
     assert orders == sorted(orders, key=sort_key)
     assert client.post("/api/recommend", json=request).json == response
     for order in orders:

@@ -2,12 +2,12 @@ from contextlib import closing
 from pathlib import Path
 import sqlite3
 
-from import_catalog import REGIONS, minimum_source
+from import_catalog import MINIMUM_COLUMNS, REGIONS, VERIFIED_MINIMUM
 
 
-STORE_SELECT = """
+STORE_SELECT = f"""
     SELECT s.id, s.name, c.name AS category, s.address, s.region, s.hours, s.telephone,
-           s.minimum_order_won AS minimum, s.source_position, d.channel, d.checked_at
+           {MINIMUM_COLUMNS}, s.source_position, d.channel, d.checked_at
 """
 STORE_FROM = """
     FROM stores s JOIN categories c ON c.id = s.category_id
@@ -66,15 +66,14 @@ class Catalog:
 
     def restaurant_page(self, region, category, store_ids, verified, sort, page, limit):
         conditions, values = store_filters(region, category, store_ids)
-        verified_store = "d.store_id IS NOT NULL AND s.minimum_order_won IS NOT NULL"
         with self.connect() as db:
             db.execute("BEGIN")
             count, verified_count = db.execute(
-                f"SELECT COUNT(*), COUNT(CASE WHEN {verified_store} THEN 1 END)"
+                f"SELECT COUNT(*), COUNT(CASE WHEN {VERIFIED_MINIMUM} THEN 1 END)"
                 + STORE_FROM + where_clause(conditions), values
             ).fetchone()
             if verified:
-                conditions.append(verified_store)
+                conditions.append(VERIFIED_MINIMUM)
             total = verified_count if verified else count
             page = min(page, max(1, (total + limit - 1) // limit))
             joins = STORE_FROM
@@ -87,7 +86,7 @@ class Catalog:
                 "default": "s.source_position, s.id",
                 "name": "s.name COLLATE NOCASE, s.id",
                 "price": "lowest NULLS LAST, s.name COLLATE NOCASE, s.id",
-                "minimum": "s.minimum_order_won NULLS LAST, s.name COLLATE NOCASE, s.id",
+                "minimum": "minimum, s.name COLLATE NOCASE, s.id",
             }[sort]
             rows = db.execute(
                 STORE_SELECT + f", {price} AS lowest" + joins + where_clause(conditions)
@@ -134,7 +133,6 @@ def restaurant_summary(store, previews=None):
     result["delivery"] = (
         {"channel": store["channel"], "checked_at": store["checked_at"]} if store["channel"] else None
     )
-    result["minimum_source"] = minimum_source(store["minimum"], store["channel"])
     menus = store["menus"]
     if "lowest" not in result:
         result["lowest"] = min((m["lowest"] for m in menus if m["lowest"] is not None), default=None)

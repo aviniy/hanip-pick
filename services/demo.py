@@ -166,7 +166,7 @@ def demo_routes(accounts, catalog, json_object, invalid):
                 if len(lines) != len(requested):
                     raise invalid("이 가게에서 가격이 확인된 메뉴를 골라 주세요.")
                 total = sum(m["unit_price"] * m["quantity"] for m in lines)
-                if store["minimum"] and total < store["minimum"]:
+                if total < store["minimum"]:
                     raise invalid(f"최소 주문금액 {store['minimum']:,}원을 채워 주세요.")
                 addr = execute("SELECT address FROM demo_addresses WHERE account_id=%s", (user,)).fetchone()
                 if not addr or not addr["address"]:

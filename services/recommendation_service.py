@@ -175,8 +175,6 @@ def recommend(catalog, query, region=None, category=None, budget=None, sort=None
         minimum = store["minimum"]
         if profile_hits:
             matched.sort(key=lambda m: len(profile_hits.get(m["menu_id"], ())), reverse=True)
-        elif sort == "total_price" and minimum is None:
-            matched.sort(key=lambda menu: menu["lowest"] or float("inf"))
         summary = restaurant_summary(store, matched if matched else None)
         best_profile_score = max((len(profile_hits[i]) for i in selected if i in profile_hits), default=0)
         core_ids = {menu_id for menu_id, (_, _, _, core) in selected.items()
@@ -189,13 +187,7 @@ def recommend(catalog, query, region=None, category=None, budget=None, sort=None
         if order is None:
             if people > 1:
                 continue
-            if minimum is None and cap is not None and matched and all(
-                m["lowest"] is not None and m["lowest"] > cap for m in matched
-            ):
-                continue
-            if minimum is None:
-                status = "minimum_unknown"
-            elif cap is not None and (minimum > cap or (matched and all(
+            if cap is not None and (minimum > cap or (matched and all(
                 menu["lowest"] is not None and menu["lowest"] > cap for menu in matched
             ))):
                 status = "budget"

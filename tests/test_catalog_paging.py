@@ -3,7 +3,7 @@ import sqlite3
 import pytest
 
 from app import create_app
-from import_catalog import SCHEMA, save_store
+from import_catalog import SCHEMA, read_catalog, save_store
 from services.database_service import Catalog
 
 
@@ -14,7 +14,7 @@ def catalog_path(tmp_path):
     with db:
         db.executescript(SCHEMA)
         for pos, (key, name, minimum, region) in enumerate([
-            ("first", "다 식당", 10000, "서울"), ("second", "나 식당", 10000, "서울"),
+            ("first", "다 식당", 14000, "서울"), ("second", "나 식당", 10000, "서울"),
             ("third", "가 식당", 7500, "경기"), ("fourth", "라 식당", None, "경기"),
         ], 1):
             menus = [("정식", "12,000원", 12000), ("김치찌개", "8,000원", 8000)]
@@ -22,6 +22,7 @@ def catalog_path(tmp_path):
                 menus.append(("공깃밥", "1,000원", 1000))
             save_store(db, "한식", (key, name, "", region, None, None, minimum, pos), menus)
         db.execute("INSERT INTO delivery_sources VALUES ('third','배달','https://example.com',NULL,'2026-01-01',NULL)")
+        db.execute("INSERT INTO delivery_sources VALUES ('fourth','배달','https://example.com',NULL,'2026-01-01',NULL)")
     db.close()
     return path
 
@@ -41,7 +42,8 @@ def test_global_sort_counts_and_bounded_preview(catalog_path, tmp_path, with_sta
     assert (store["id"], store["lowest"], store["minimum_source"]) == ("second", 1000, "default")
     assert [m["menu_id"] for m in store["menus"]] == ["second:1", "second:2"]
     last = client.get("/api/restaurants?limit=2&page=999&sort=minimum").json
-    assert last["page"] == 2 and [s["id"] for s in last["restaurants"]] == ["first", "fourth"]
+    assert last["page"] == 2 and [s["id"] for s in last["restaurants"]] == ["fourth", "first"]
+    assert [(s["minimum"], s["minimum_source"]) for s in last["restaurants"]] == [(10000, "default"), (14000, "default")]
     verified = client.get("/api/restaurants?region=경기&category=한식&verified=1").json
     assert (verified["total"], verified["unfiltered_total"]) == (1, 2)
     assert verified["restaurants"][0]["minimum_source"] == "verified"
@@ -49,6 +51,17 @@ def test_global_sort_counts_and_bounded_preview(catalog_path, tmp_path, with_sta
     assert [s["id"] for s in favorites["restaurants"]] == ["third", "first"]
     assert client.get("/api/restaurants?limit=999").status_code == 400
     assert client.get("/api/restaurants?page=bad").status_code == 400
+
+
+def test_default_minimum_in_detail_and_offline_combinations(catalog_path, tmp_path):
+    client = create_app(catalog_path, tmp_path / "accounts.sqlite3").test_client()
+    detail = client.get("/api/restaurants/fourth").json["restaurant"]
+    with Catalog(catalog_path).connect() as db:
+        offline = next(s for s in read_catalog(db)["stores"] if s["id"] == "fourth")
+    for store in (detail, offline):
+        assert store["minimum"] == 10000 and store["minimum_source"] == "default"
+        assert store["delivery"]["channel"] == "배달"
+    assert offline["combinations"]
 
 
 def test_source_details_and_selected_menu_ids(catalog_path, tmp_path):

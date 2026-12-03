@@ -2,7 +2,7 @@
 import heapq
 import re
 
-from import_catalog import DEFAULT_MINIMUM_WON
+from import_catalog import DEFAULT_MINIMUM_WON, VERIFIED_MINIMUM
 from services.database_service import STORE_FROM, store_filters, where_clause
 from services.food_preferences import AROMAS, FLAVORS
 from services.semantic_search import closest_intent
@@ -76,7 +76,7 @@ def candidate_stores(catalog, region, category, query, taste, sort, cap, choices
         limit = CANDIDATE_LIMIT if large else SMALL_CATALOG
         conditions, values = store_filters(region, category, None)
         if verified_only:
-            conditions.append("d.store_id IS NOT NULL AND s.minimum_order_won IS NOT NULL")
+            conditions.append(VERIFIED_MINIMUM)
         where = where_clause(conditions)
         scoped = db.execute("SELECT s.id" + STORE_FROM + where + " LIMIT ?", [*values, limit + 1]).fetchall()
         if len(scoped) <= limit:
