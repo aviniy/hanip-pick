@@ -3,7 +3,7 @@ from random import Random
 
 import pytest
 
-from recommend_combinations import MAX_QUANTITY, best_order, combinations_by_menu, valid_order_price
+from recommend_combinations import MAX_QUANTITY, best_budget_meals, best_order, combinations_by_menu, valid_order_price
 
 
 def objective(items, quantities):
@@ -62,6 +62,42 @@ def test_group_price_floor_preserves_score_and_quantity_ties():
              ('d', 5000, 90, True), ('e', 5000, 95, True), ('side', 1000, 100, False)]
     assert best_order(items, 10000, people=6) == (27000, 335, {'a': 3, 'c': 1, 'd': 1, 'e': 1})
     assert best_order(items, 10000, 26999, people=6) is None
+
+
+def test_group_budget_prefers_complete_balanced_meals():
+    items = [('cheap', 5000, 95, True), ('expensive', 15000, 95, True), ('regular', 10000, 70, True),
+             ('side', 10000, 100, False)]
+    assert best_budget_meals(items, 15000, 20000, 2) == (20000, 70, {'regular': 2})
+    assert best_budget_meals(items, 20001, 20000, 2) is None
+    assert best_budget_meals([items[2]], 10000, 1000000, 4) is None
+
+
+def test_group_budget_matches_exhaustive_search():
+    random = Random(113)
+    for _ in range(180):
+        items = [(i, random.randint(1, 8) * 100, random.randint(-2, 3), random.random() < 0.75)
+                 for i in range(random.randint(1, 6))]
+        people = random.randint(1, 6)
+        minimum, budget = random.randint(1, 20) * 100, random.randint(5, 45) * 100
+
+        def rank(counts):
+            total, negative_score, _, _ = objective(items, counts)
+            squares = sum(row[1] ** 2 * n for row, n in zip(items, counts))
+            return -total, squares, negative_score, -sum(n > 0 for n in counts)
+
+        quantities = [range(MAX_QUANTITY + 1) if core else (0,) for _, _, _, core in items]
+        ranks = (rank(counts) for counts in product(*quantities) if sum(counts) == people)
+        expected = min((value for value in ranks if minimum <= -value[0] <= budget), default=None)
+        result = best_budget_meals(items, minimum, budget, people)
+        if expected is None:
+            assert result is None
+        else:
+            total, score, order = result
+            counts = [order.get(i, 0) for i, *_ in items]
+            assert sum(counts) == people
+            assert max(counts) <= MAX_QUANTITY
+            assert rank(counts) == expected
+            assert (total, score) == (-expected[0], -expected[2])
 
 
 @pytest.mark.parametrize(("label", "text", "price", "expected"), [

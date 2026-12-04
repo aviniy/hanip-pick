@@ -1,6 +1,9 @@
+import sqlite3
+
 import pytest
 
 from app import create_app
+from import_catalog import SCHEMA, save_store
 from recommend_combinations import best_order
 from services.recommendation_service import dish_group, group_request
 
@@ -153,3 +156,86 @@ def test_group_orders_count_mains_and_keep_per_person_caps(app):
         assert order["per_person"] == (order["total_price"]+1)//2
         assert sum(m["quantity"] for m in order["menus"] if m["is_preferred"]) >= 2
     assert client.post("/api/recommend", json={"query":"7명 인당 만원"}).status_code == 400
+
+
+@pytest.fixture
+def group_meal_client(tmp_path):
+    catalog = tmp_path / "meals.sqlite3"
+    stores = [
+        ("sides", 10000, [("무말랭이 [반찬] 200g", 4000), ("5종 반찬", 6000), ("5한 반찬 도시락", 5000)]),
+        ("one-meal", 15000, [("돼지국밥", 12000), ("깍두기", 3000)]),
+        ("lunchboxes", 18000, [("제육 도시락 (반찬 포함)", 8000), ("공깃밥", 2000)]),
+        ("noodles", 10000, [("비빔국수", 6000), ("들깨칼국수", 14000), ("잔치국수", 10000), ("공깃밥", 1000)]),
+        ("rice-bowls", 19000, [("제육덮밥", 8000), ("연어덮밥", 11900)]),
+        ("snacks", 6000, [("추억의 간식 피카츄 돈까스", 3000), ("떡갈비 1장", 2000), ("딸기잼 토스트", 2500)]),
+        ("drinks", 6000, [("아이스 아메리카노", 3000)]),
+    ]
+    with sqlite3.connect(catalog) as db:
+        db.executescript(SCHEMA)
+        for position, (store_id, minimum, menus) in enumerate(stores, 1):
+            store = (store_id, store_id, "", "충북", None, None, minimum, position)
+            category = "카페" if store_id == "drinks" else "한식"
+            save_store(db, category, store, [(name, f"{price:,}원", price) for name, price in menus])
+    db.close()
+    return create_app(catalog, accounts_database=tmp_path / "accounts.sqlite3").test_client()
+
+
+@pytest.mark.parametrize("query", [
+    "둘이서 인당 만 원",
+    "둘이서 인당 만원으로 밥 먹을래",
+    "두 명이 각자 만원 점심 추천",
+    "둘이서 인당 만원이면 뭐 먹지?",
+    "두 명이서 인당 만 원짜리로 추천",
+])
+def test_group_budget_requires_a_meal_for_each_diner(group_meal_client, query):
+    response = group_meal_client.post("/api/recommend", json={"query": query})
+    assert response.status_code == 200
+    data = response.json
+    assert (data["people"], data["per_person_budget"], data["budget"]) == (2, 10000, 20000)
+    orders = {order["restaurant_id"]: order for order in data["results"]}
+    assert list(orders) == ["noodles", "rice-bowls", "lunchboxes"]
+    lunchboxes = orders["lunchboxes"]
+    assert {line["name"]: line["quantity"] for line in lunchboxes["menus"]} == {
+        "제육 도시락 (반찬 포함)": 2, "공깃밥": 1,
+    }
+    assert lunchboxes["total_price"] == lunchboxes["minimum_order"] == 18000
+    noodles = orders["noodles"]
+    assert [(line["name"], line["quantity"]) for line in noodles["menus"]] == [("잔치국수", 2)]
+    assert noodles["total_price"] == data["budget"]
+    bowls = orders["rice-bowls"]
+    assert {line["name"]: line["quantity"] for line in bowls["menus"]} == {"제육덮밥": 1, "연어덮밥": 1}
+    assert bowls["total_price"] == 19900
+
+
+@pytest.mark.parametrize("request_data", [
+    {"query": "둘이서 인당 만원 최대한 싸게"},
+    {"query": "둘이서 인당 만원", "sort": "total_price"},
+])
+def test_group_budget_respects_cheapest_request(group_meal_client, request_data):
+    data = group_meal_client.post("/api/recommend", json=request_data).get_json()
+    assert (data["budget"], data["sort"]) == (20000, "total_price")
+    assert [(order["restaurant_id"], order["total_price"]) for order in data["results"]] == [
+        ("noodles", 12000), ("lunchboxes", 18000), ("rice-bowls", 19900),
+    ]
+    assert [(line["name"], line["quantity"]) for line in data["results"][0]["menus"]] == [("비빔국수", 2)]
+
+
+def test_group_meals_use_the_lower_total_cap_without_padding(group_meal_client):
+    data = group_meal_client.post("/api/recommend", json={"query": "둘이서 인당 만원", "budget": 17000}).get_json()
+    assert data["budget"] == 17000
+    [order] = data["results"]
+    assert order["restaurant_id"] == "noodles" and order["total_price"] == 16000
+    assert {line["name"]: line["quantity"] for line in order["menus"]} == {"비빔국수": 1, "잔치국수": 1}
+
+
+@pytest.mark.parametrize(("prefix", "people"), [("", 1), ("둘이서 인당 만 원 ", 2)])
+@pytest.mark.parametrize(("query", "store_id", "item"), [
+    ("무말랭이", "sides", "무말랭이 [반찬] 200g"),
+    ("아메리카노", "drinks", "아이스 아메리카노"),
+])
+def test_explicit_side_or_drink_search_still_finds_the_menu(group_meal_client, prefix, people, query, store_id, item):
+    response = group_meal_client.post("/api/recommend", json={"query": prefix + query})
+    assert response.status_code == 200
+    assert response.json["people"] == people
+    order = next(order for order in response.json["results"] if order["restaurant_id"] == store_id)
+    assert sum(line["quantity"] for line in order["menus"] if line["name"] == item and line["is_preferred"]) >= people

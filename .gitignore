@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 .venv/
 /instance/
+/.hanip-runtime/
 /.vercel/
 *.py[cod]
 *.sqlite3-shm

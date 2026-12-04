@@ -3,10 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="refresh" content="0; url=https://hanip-pick.vercel.app/">
   <title>한입픽</title>
 </head>
 <body>
-  <p><a href="https://hanip-pick.vercel.app/">한입픽 열기</a></p>
+  <p id="local-help" hidden>같은 폴더의 <strong>한입픽 실행.cmd</strong>를 더블클릭하면 시연 화면이 열려요.</p>
+  <p><a id="open-app" href="https://hanip-pick.vercel.app/">한입픽 열기</a></p>
+  <script>
+    const link = document.getElementById("open-app");
+    if (location.protocol === "file:" || ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) {
+      link.href = "http://127.0.0.1:5080/" + location.search + location.hash;
+      link.textContent = "실행 중인 로컬 한입픽 열기";
+      document.getElementById("local-help").hidden = false;
+    } else {
+      location.replace(link.href + location.search + location.hash);
+    }
+  </script>
 </body>
 </html>

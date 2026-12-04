@@ -1,4 +1,4 @@
-"""Find a cheapest order above a minimum for each possible main-menu price."""
+"""Find menu combinations for a minimum order or a group meal budget."""
 from functools import reduce
 from math import gcd
 import re
@@ -150,3 +150,68 @@ def best_order(items, minimum, budget=None, *, single_main=False, people=1):
         menu_id, quantity, best = best
         quantities[menu_id] = quantity
     return best_key[0], -best_key[1], quantities
+
+
+def best_budget_meals(items, minimum, budget, people):
+    """인원당 주메뉴 하나로 예산에 가장 가까운 주문을 찾는다."""
+    if minimum is None or budget is None or budget < minimum or people < 1:
+        return None
+    meals = sorted((price, -score, menu_id) for menu_id, price, score, core in items if core and price <= budget)
+    if len(meals) * MAX_QUANTITY < people:
+        return None
+    cheapest = sum(meals[i // MAX_QUANTITY][0] for i in range(people))
+    highest = sum(meals[-1 - i // MAX_QUANTITY][0] for i in range(people))
+    if cheapest > budget or highest < minimum:
+        return None
+    if highest <= budget:
+        cutoff = meals[-1 - (people - 1) // MAX_QUANTITY][0]
+        meals = [meal for meal in meals if meal[0] >= cutoff]
+
+    # 각 사람이 무조건 내는 최저 단가를 빼고, 가격 차이의 공약수를 단위로 사용한다.
+    base = meals[0][0]
+    scale = reduce(gcd, (price - base for price, _, _ in meals), 0) or 1
+    limit = (min(highest, budget) - people * base) // scale
+    mask = (1 << (limit + 1)) - 1
+    costs = [(price - base) // scale for price, _, _ in meals]
+
+    # reachable[n]의 t번째 비트는 주메뉴 n개의 합계 t가 가능하다는 뜻이다.
+    # 메뉴별로 뒤에 오는 메뉴의 상태도 보관하여 목표 합계를 완성할 수 있는 경로만 비교한다.
+    reachable = [1] + [0] * people
+    suffixes = []
+    for cost in reversed(costs):
+        suffixes.append(reachable.copy())
+        for count in range(people, 0, -1):
+            for quantity in range(1, min(MAX_QUANTITY, count) + 1):
+                addition = cost * quantity
+                if addition > limit:
+                    break
+                reachable[count] |= (reachable[count - quantity] << addition) & mask
+    target = reachable[people].bit_length() - 1
+    total = people * base + scale * target
+    if target < 0 or total < minimum:
+        return None
+
+    # 최종 합계와 인원이 같으면 제곱합이 작을수록 개인별 금액의 편차가 작다.
+    # 점수는 best_order처럼 서로 다른 메뉴마다 한 번씩 합산한다.
+    states = {(0, 0): (0, 0, 0, ())}
+    for (_, neg_score, menu_id), cost, suffix in zip(meals, costs, reversed(suffixes)):
+        next_states = {}
+        for (count, subtotal), (squares, score, variety, path) in states.items():
+            for quantity in range(min(MAX_QUANTITY, people - count) + 1):
+                amount = subtotal + quantity * cost
+                if amount > target:
+                    break
+                used = count + quantity
+                if not (suffix[people - used] >> (target - amount)) & 1:
+                    continue
+                key = (used, amount)
+                rank = (squares + quantity * cost * cost,
+                        score + (neg_score if quantity else 0),
+                        variety - bool(quantity))
+                previous = next_states.get(key)
+                if previous is None or rank < previous[:3]:
+                    order = path + ((menu_id, quantity),) if quantity else path
+                    next_states[key] = (*rank, order)
+        states = next_states
+    _, neg_score, _, path = states[people, target]
+    return total, -neg_score, dict(path)

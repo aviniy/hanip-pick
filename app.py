@@ -336,4 +336,61 @@ def create_app(database=None, accounts_database=None):
     return app
 
 
-app = create_app()
+def run_local():
+    import argparse
+    from http.client import HTTPConnection, HTTPException
+    import webbrowser
+    from werkzeug.serving import make_server
+
+    parser = argparse.ArgumentParser(description="한입픽 로컬 시연 서버")
+    parser.add_argument("--open", action=argparse.BooleanOptionalAction, default=False, help="기본 브라우저에서 한입픽 열기")
+    parser.add_argument("--port", type=int, default=5080, help="로컬 서버 포트 (기본값 5080)")
+    options = parser.parse_args()
+    if not 1 <= options.port <= 65535:
+        parser.error("포트는 1~65535 사이로 입력해 주세요.")
+    host, port = "127.0.0.1", options.port
+    url = f"http://{host}:{port}/"
+
+    connection = HTTPConnection(host, port, timeout=3)
+    try:
+        connection.request("GET", "/api/health")
+        response = connection.getresponse()
+        existing = response.status == 200 and response.getheader("X-Hanip-Local") == "1"
+    except ConnectionRefusedError:
+        existing = False
+    except (OSError, HTTPException):
+        parser.exit(1, f"{port} 포트를 확인할 수 없습니다. 사용 중인 프로그램을 확인해 주세요.\n")
+    else:
+        if not existing:
+            parser.exit(1, f"{port} 포트를 다른 서버가 사용하고 있습니다.\n")
+    finally:
+        connection.close()
+
+    if existing:
+        print(f"실행 중인 한입픽: {url}", flush=True)
+        if options.open:
+            webbrowser.open(url)
+        return
+
+    local_app = create_app(accounts_database=ROOT / "instance" / "accounts.sqlite3")
+
+    @local_app.after_request
+    def identify_local_server(response):
+        if request.endpoint == "health":
+            response.headers["X-Hanip-Local"] = "1"
+        return response
+
+    with make_server(host, port, local_app, threaded=True) as server:
+        print(f"한입픽 {url}  (종료: Ctrl+C)", flush=True)
+        if options.open:
+            webbrowser.open(url)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    run_local()
+else:
+    app = create_app()

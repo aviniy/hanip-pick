@@ -3,7 +3,7 @@ from functools import lru_cache
 import re
 
 from import_catalog import REGIONS, REGION_ALIASES
-from recommend_combinations import best_order, valid_order_price
+from recommend_combinations import best_budget_meals, best_order, valid_order_price
 from services.catalog_search import candidate_stores
 from services.database_service import restaurant_summary
 from services.food_preferences import matched_choices
@@ -65,8 +65,13 @@ def menu_is_orderable(menu):
 
 
 PARTY = re.compile(r"(?<![가-힣\d])(?:(?:친구(?:랑|와)|우리)\s*)?(?:(둘|셋|넷)(?:이서|이)|([한두세네]|\d+)\s*(?:명|인|사람)(?:이서|이랑|이|용)?)(?=$|[\s,.!?])")
-PER_PERSON = re.compile(rf"(?:1?\s*인당|한\s*(?:명|사람)당|각자|각각)\s*(?:예산[은는]?\s*)?(?P<amount>{AMOUNT})(?![\d천백십만,.])\s*원?\s*(?:씩)?\s*(?P<rule>미만|이하|이내|까지|안으로|정도)?")
-EACH_AMOUNT = re.compile(rf"(?<![가-힣\d])(?P<amount>{AMOUNT})\s*원씩\s*(?P<rule>미만|이하|이내|까지)?")
+AMOUNT_END = r"(?:\s*(?P<rule>미만|이하|이내|까지|안으로|정도))?(?:(?:짜리(?:로)?|이면|면|으로|로)(?![가-힣]))?"
+PER_PERSON = re.compile(
+    rf"(?:1?\s*인당|한\s*(?:명|사람)당|각자|각각)\s*(?:예산[은는]?\s*)?"
+    rf"(?P<amount>{AMOUNT})(?![\d천백십만,.])(?:\s*원)?(?:\s*씩)?" + AMOUNT_END
+)
+EACH_AMOUNT = re.compile(rf"(?<![가-힣\d])(?P<amount>{AMOUNT})\s*원씩" + AMOUNT_END)
+GROUP_MEAL_TERMS = {"밥", "한끼", "끼니", "식사", "아침", "점심", "저녁", "점심식사", "저녁식사"}
 
 
 def group_request(query):
@@ -112,11 +117,17 @@ def recommend(catalog, query, region=None, category=None, budget=None, sort=None
     region = named_region or region
     sort = sort or price_sort or "recommended"
     taste = analyze_taste(ANY_MEAL.sub(" ", food_query))
+    if people > 1 and normalize(taste.literal) in GROUP_MEAL_TERMS:
+        taste = replace(taste, literal="", direct_phrases=())
     single_main = bool(SINGLE_MAIN.search(food_query))
     group_cap = min(MAX_BUDGET, per_budget * people) if per_budget is not None else None
     cap = min((value for value in (budget, taste.budget, group_cap) if value is not None), default=None)
+    target_group_budget = people > 1 and cap is not None and sort == "recommended"
+    catalog_query = None if home else food_query
+    if people > 1 and not (taste.literal or taste.preferred):
+        catalog_query = ""
     stores, selection_limited = candidate_stores(
-        catalog, region, category, None if home else food_query, taste, sort, cap, choices, preference, verified_only,
+        catalog, region, category, catalog_query, taste, sort, cap, choices, preference, verified_only,
     )
     broad = home or people > 1 or cap is not None or bool(taste.excluded or taste.excluded_literals or price_sort or named_region or ANY_MEAL.search(food_query))
     related = {}
@@ -134,7 +145,10 @@ def recommend(catalog, query, region=None, category=None, budget=None, sort=None
                 elif CONVERSATION.search(food_query) or len(taste.literal.split()) > 1:
                     related = similar_menus(taste.literal, names)
     matcher = MenuMatcher(taste, broad, related)
-    query_vector = embedding(" ".join((*taste.preferred, context)).strip() or food_query) if food_query else None
+    ranking_text = " ".join((*taste.preferred, context)).strip()
+    if not ranking_text and people == 1:
+        ranking_text = food_query
+    query_vector = embedding(ranking_text) if ranking_text else None
     saved_menu = MenuMatcher(analyze_taste(preference), False) if home and preference else None
     name_terms = [normalize(food_query)] if food_query else []
     if taste.literal and not taste.preferred:
@@ -156,6 +170,8 @@ def recommend(catalog, query, region=None, category=None, budget=None, sort=None
             if rating is None:
                 continue
             score, tags, core = rating
+            if people > 1 and core and not matcher.group_serving(menu["label"], store["category"]):
+                score, tags, core = 0, (), False
             if single_main and core and MULTIPACK.search(menu["label"]):
                 continue
             if core:
@@ -179,11 +195,11 @@ def recommend(catalog, query, region=None, category=None, budget=None, sort=None
         best_profile_score = max((len(profile_hits[i]) for i in selected if i in profile_hits), default=0)
         core_ids = {menu_id for menu_id, (_, _, _, core) in selected.items()
                     if core and len(profile_hits.get(menu_id, ())) == best_profile_score}
-        order = best_order(
-            [(menu_id, menu["lowest"], score + len(profile_hits.get(menu_id, ())), menu_id in core_ids)
-             for menu_id, (menu, score, _, _) in selected.items()],
-            minimum, cap, single_main=single_main and people == 1, people=people,
-        )
+        items = [(menu_id, menu["lowest"], score + len(profile_hits.get(menu_id, ())), menu_id in core_ids)
+                 for menu_id, (menu, score, _, _) in selected.items()]
+        order = best_budget_meals(items, minimum, cap, people) if target_group_budget else None
+        if order is None:
+            order = best_order(items, minimum, cap, single_main=single_main and people == 1, people=people)
         if order is None:
             if people > 1:
                 continue
@@ -234,7 +250,22 @@ def recommend(catalog, query, region=None, category=None, budget=None, sort=None
             "reason": f"{main['name']} 포함 · {main['reason']}",
         })
 
-    results.sort(key=SORT_KEYS[sort])
+    if people > 1 and sort == "recommended":
+        def group_rank(order):
+            portions = sum(line["quantity"] for line in order["menus"])
+            total = order["total_price"]
+            if target_group_budget:
+                meals = [line for line in order["menus"] if line["is_preferred"]]
+                meal_count = sum(line["quantity"] for line in meals)
+                meal_total = sum(line["subtotal"] for line in meals)
+                price_spread = sum(line["quantity"] * (people * line["unit_price"] - cap) ** 2 for line in meals)
+                return (meal_count - people, cap - meal_total, portions - people, price_spread,
+                        -order["match_score"], -len(meals), order["excess_price"])
+            return (-order["match_score"], portions - people, total, order["excess_price"])
+
+        results.sort(key=group_rank)
+    else:
+        results.sort(key=SORT_KEYS[sort])
     if home:
         unavailable.sort(key=lambda entry: -len(entry["matched_choices"]))
     elif sort == "total_price":

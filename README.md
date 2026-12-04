@@ -2,16 +2,23 @@
 
 [한입픽 열기](https://hanip-pick.vercel.app/) · [GitHub Pages 주소](https://aviniy.github.io/hanip-pick/)
 
-먹고 싶은 음식을 한국어 문장으로 입력하면 취향과 예산에 맞는 메뉴를 찾아, 음식점마다 배달 최소 주문금액을 충족하는 가장 저렴한 조합을 계산합니다. 검색 분석과 추천은 Flask 서버에서 실행되며 API 키는 필요하지 않습니다. 메뉴 가격과 확인된 최소 주문금액은 수집 시점 기준입니다. 최소 주문금액 기록이 없는 가게에는 시연 기본값 10,000원을 적용합니다. 배달비, 할인, 유료 옵션은 합계에서 제외합니다.
+먹고 싶은 음식을 한국어로 입력하면 취향과 예산에 맞고 배달 최소 주문금액을 충족하는 조합을 찾습니다. “둘이서 인당 만 원”은 두 사람의 식사를 총 2만 원에 가깝게 추천합니다. “최대한 싸게”를 붙이면 가장 저렴한 조합을 먼저 보여 줍니다. 검색 분석과 추천은 Flask 서버에서 실행되며 API 키는 필요하지 않습니다. 메뉴 가격과 확인된 최소 주문금액은 수집 시점 기준입니다. 최소 주문금액 기록이 없는 가게에는 시연 기본값 10,000원을 적용합니다. 배달비, 할인, 유료 옵션은 합계에서 제외합니다.
 
 ## 로컬에서 실행
 
-Python 3.10 이상이 필요합니다. PowerShell에서 프로젝트 폴더를 열고 실행합니다.
+**Windows 10·11 x64**(x86-64-v2 지원 CPU)에서는 다음 두 단계로 실행합니다.
+
+1. [프로젝트 ZIP 다운로드](https://github.com/aviniy/hanip-pick/archive/refs/heads/main.zip) 후 **모두 압축 풀기**를 선택합니다.
+2. 압축을 푼 `hanip-pick-main` 폴더에서 **한입픽 실행.cmd**를 더블클릭합니다. 처음에는 함께 받은 실행 환경을 준비한 뒤 브라우저에서 [로컬 한입픽](http://127.0.0.1:5080/)을 엽니다.
+
+다운로드 후에는 인터넷 연결과 Python 설치 없이 실행할 수 있습니다. 서버 창을 열어 둔 채 시연하고, 마치면 그 창에서 `Ctrl+C`로 종료합니다. 음식점과 메뉴는 함께 받은 `data/restaurants.sqlite3`에서 읽습니다. 회원·찜·주소·주문 내역을 담는 `instance/accounts.sqlite3`는 각 PC에서 빈 상태로 시작해 다음 실행에도 이어집니다.
+
+Python 3.10 이상이 있는 개발 PC에서는 소스로도 실행할 수 있습니다. Windows PowerShell 기준 실행 명령입니다.
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m flask --app app run --host 127.0.0.1 --port 5080
+.\.venv\Scripts\python.exe -X utf8 app.py --open
 ```
 
 [한입픽 열기](http://127.0.0.1:5080/) · [서버와 DB 상태](http://127.0.0.1:5080/api/health)

@@ -190,6 +190,42 @@ SIDE_WORDS = re.compile(
     r"(?:\W*(?:\d+(?:\.\d+)?)?(?:개|캔|ml|l)?\W*)$"
 )
 
+# '짬뽕'과 '짬뽕맛 만두'를 구별하도록 메뉴의 끝말과 분량 표기를 함께 본다.
+MEAL_NAMES = {
+    word for tag in FOOD_TAGS.values() if tag.field == "menus" for word in tag.menu_words.split()
+} - {"치킨", "횟감"}
+MEAL_NAMES.update("""
+    덮밥 비빔밥 오므라이스 카레라이스 잡채밥 솥밥 쌈밥 컵밥 정식 백반 도시락 혼밥세트 한상
+    국수 우동 짜장 자장 라면 소바 모밀 쫄면 파스타 스파게티 리조또 리조토 라자냐 뇨끼
+    짜글이 곰탕 설렁탕 삼계탕 감자탕 추어탕 매운탕 떡국 만두국 만둣국 전골 샤브샤브
+    김치찜 찜닭 닭갈비 닭도리탕 닭볶음탕 갈비찜 목살구이 스테이크 양념치킨 로스트치킨
+    샌드위치 샐러드 포케 토스트 전복죽 야채죽 채소죽 소고기죽 호박죽 닭죽
+""".split())
+MEAL_DISH = re.compile(
+    r"(?:" + "|".join(map(re.escape, longest_first(MEAL_NAMES))) + r")"
+    r"(?:정식|도시락|세트|set|단품|보통|곱[배빼]기|한마리|반마리|[sml대중소]|[\d.~,/]+(?:인분?|인용|줄|판|장|kg|g))*$"
+)
+MEAL_SIDE = re.compile(
+    r"맛보기|간식|피카[츄추]|용가리|비조리|컵라면|반찬(?:만|도시락|세트)|콘샐러드|떡산적스테이크|"
+    r"(?:떡갈비(?:스테이크)?(?:\d+(?:장|개))?|(?:잼|버터|오레오|로투스|생크림)토스트)$|"
+    r"(?:한입|미니|한쪽|꼬마|후식)(?:수제|냉)?(?:우동|모밀|냉면|돈[까가]스)|"
+    r"\[(?:사이드|반찬|곁들임)\]|\((?:사이드|반찬|곁들임)\)"
+)
+
+
+@lru_cache(maxsize=24_000)
+def meal_serving(label, category):
+    # 장식용 머리말과 함께 오는 곁들임은 본메뉴 이름에서 분리한다.
+    # '제육덮밥 + 반찬'은 식사지만 '[국밥집] 깍두기'는 반찬이다.
+    label = re.sub(r"\[[^\]]*\]|\([^)]*\)", lambda m: "[사이드]" if MEAL_SIDE.search(m[0]) else "", label)
+    for name in label.split("+"):
+        if ADD_ON_WORDS.search(name) or MEAL_SIDE.search(name):
+            continue
+        if MEAL_DISH.search(name) or (category == "치킨" and name.endswith(("치킨", "한마리", "반마리"))):
+            return True
+    return False
+
+
 NEGATIVE_FLAVORS = (
     ("매운맛", re.compile(r"맵찔이(?:라서|라|인데|예요|에요)?|안\s*매운(?:\s*맛)?|안\s*맵(?:게|고|지|다|습니다)|맵\s*지\s*않(?:은|게|는|고|아(?:요)?|다)|매운\s*맛\s*없는")),
     ("기름진맛", re.compile(r"(?:기름지|느끼하)\s*지\s*않(?:은|게|는|고|아(?:요)?|다)|안\s*느끼한")),
@@ -412,6 +448,14 @@ class MenuMatcher:
         self.related_menus = related_menus or {}
         self.weights = {tag: FIELD_WEIGHTS[FOOD_TAGS[tag].field] for tag in taste.preferred}
         self.total_weight = sum(self.weights.values()) + (4 if self.literal else 0)
+
+    def group_serving(self, name, category):
+        label = normalize(name)
+        if self.literal and self.literal in label:
+            return True
+        if "디저트" in self.weights and "디저트" in menu_tags(label, ""):
+            return True
+        return meal_serving(label, category)
 
     def rate(self, name, category):
         """None은 제외 메뉴. 핵심 메뉴가 되려면 요청한 긍정 조건을 모두 충족해야 한다."""

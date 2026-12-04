@@ -330,7 +330,7 @@ function render() {
   sortField.options[0].textContent = response ? ({
     total_price: response.results.length ? "주문 합계 낮은순 (자동)" : "메뉴 가격 낮은순 (자동)",
     minimum_order: "최소 주문순 (자동)",
-  }[response.sort] ?? "추천순") : "등록순";
+  }[response.sort] ?? (response.people > 1 && response.budget != null ? "예산 맞춤 추천순" : "추천순")) : "등록순";
 
   const byName = (a, b) => a.name.localeCompare(b.name, "ko");
   if (!listing && sortField.value === "name") filtered.sort(byName);
@@ -401,9 +401,12 @@ function showAnalysis(response) {
   };
   const labels = Object.entries(keys).filter(([key]) => response.analysis[key]?.length)
     .map(([key, label]) => `${label} ${response.analysis[key].join(", ")}`);
-  if (response.budget !== null) labels.push(`예산 ${won(response.budget)}`);
-  if (response.people > 1 || response.per_person_budget !== null && response.per_person_budget !== undefined) {
-    labels.push(`${response.people}명` + (response.per_person_budget != null ? ` · 1인 예산 ${won(response.per_person_budget)}` : ""));
+  if (response.people > 1 && response.per_person_budget != null && response.budget === response.people * response.per_person_budget) {
+    labels.push(`${response.people}명 × 1인 ${won(response.per_person_budget)} = 총 ${won(response.budget)}`);
+  } else {
+    if (response.people > 1) labels.push(`${response.people}명`);
+    if (response.per_person_budget != null) labels.push(`1인 예산 ${won(response.per_person_budget)}`);
+    if (response.budget != null) labels.push(`${response.people > 1 ? "총예산" : "예산"} ${won(response.budget)}`);
   }
   if (response.sort === "total_price") labels.push(response.results.length ? "주문 합계 낮은순" : "메뉴 가격 낮은순");
   if (response.sort === "minimum_order") labels.push("최소 주문금액 낮은순");
