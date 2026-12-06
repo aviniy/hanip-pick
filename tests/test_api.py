@@ -63,6 +63,9 @@ def test_catalog_reads_existing_ids_and_filters(client):
     {}, {"query": " "}, {"query": "x" * 101}, {"query": 3}, {"query": "삼겹살", "budget": True},
     {"query": "삼겹살", "budget": 0}, {"query": "삼겹살", "sort": []},
     {"query": "삼겹살", "region": []}, [], {"query": "abc\x00def"}, {"query": "\ud800"},
+    {"query": "국밥", "party_size": 7}, {"query": "국밥", "party_size": True},
+    {"query": "국밥", "per_person_budget": 0}, {"query": "국밥", "excluded_ingredients": [[]]},
+    {"query": "국밥", "excluded_ingredients": ["한식"]}, {"query": "국밥", "district": "마포구"},
 ])
 def test_invalid_request(client, payload):
     response = client.post("/api/recommend", data=json.dumps(payload), content_type="application/json")
@@ -97,6 +100,119 @@ def test_literal_search_default_minimum_and_no_results(client):
     assert not empty["results"] and not empty["unavailable"]
     name = client.post("/api/recommend", json={"query": "우리 식당"}).json
     assert name["unavailable"][0]["status"] == "name_match"
+
+
+def test_local_ai_search_uses_catalog_and_keeps_filters(database, tmp_path):
+    with sqlite3.connect(database) as db:
+        save_store(db, "한식", ("pancakes", "우리 전집", "", "서울", None, None, 10000, 3), [
+            ("김치전", "12,000원", 12000), ("해물파전", "11,000원", 11000),
+            ("김치전골", "10,000원", 10000),
+        ])
+        save_store(db, "한식", ("expensive", "동네 전집", "", "서울", None, None, 17000, 4), [
+            ("감자전", "17,000원", 17000),
+        ])
+        save_store(db, "한식", ("other_region", "부산 전집", "", "부산", None, None, 10000, 5), [
+            ("김치전", "10,000원", 10000),
+        ])
+
+    queries = []
+
+    def suggest(query):
+        queries.append(query)
+        return ("해물파전", "김치전", "감자전", "없는메뉴")
+
+    client = create_app(database, tmp_path / "ai-accounts.sqlite3", suggest_menus=suggest).test_client()
+    query = "서울에서 비올떄 먹을만한거 추천해줘. 해산물 빼고 1만 5천 원 이내"
+    search = client.post("/api/recommend", json={"query": query}).json
+    assert queries == ["비올떄 먹을만한거 추천해줘. 해산물 빼고"]
+    assert search["ai_status"] == "applied"
+    assert search["region"] == "서울" and search["budget"] == 15000
+    assert search["analysis"]["excluded_ingredients"] == ["해산물"]
+    assert search["analysis"]["preferred_menus"] == ["김치전", "감자전"]
+    assert [order["restaurant_id"] for order in search["results"]] == ["pancakes"]
+    assert [(line["name"], line["unit_price"]) for line in search["results"][0]["menus"]] == [("김치전", 12000)]
+    assert [order["status"] for order in search["unavailable"]] == ["budget"]
+
+    exact = client.post("/api/recommend", json={"query": "비밀 정식 추천해줘"}).json
+    assert exact["ai_status"] == "checked" and queries[-1] == "비밀 정식 추천해줘"
+    assert exact["results"][0]["menus"][0]["name"] == "비밀 정식"
+
+
+def test_search_falls_back_when_local_ai_is_unavailable(database, tmp_path):
+    query = {"query": "비 오는 날 먹을 만한 거 추천해줘"}
+    fallback = create_app(database, tmp_path / "fallback-accounts.sqlite3").test_client()
+    client = create_app(database, tmp_path / "ai-accounts.sqlite3", suggest_menus=lambda query: None).test_client()
+    search = client.post("/api/recommend", json=query).json
+    assert search.pop("ai_status") == "unavailable"
+    assert search == fallback.post("/api/recommend", json=query).json
+
+
+def test_district_listing_and_group_search_keep_real_menu_constraints(database, client):
+    with sqlite3.connect(database) as db:
+        for key, address, region, menus in [
+            ("mapo", "서울특별시 마포구 백범로 1", "서울", [("들깨칼국수", "9,000원", 9000),
+                                                            ("해물칼국수", "8,000원", 8000)]),
+            ("gangnam", "서울 강남구 테헤란로 1", "서울", [("칼국수", "8,000원", 8000)]),
+            ("paldal", "경기도 수원시 팔달구 정조로 1", "경기", [("칼국수", "8,000원", 8000)]),
+            ("yeongtong", "경기 수원시 영통구 봉영로 1", "경기", [("칼국수", "8,000원", 8000)]),
+        ]:
+            save_store(db, "한식", (key, key, address, region, None, None, 10000, 7), menus)
+
+    assert client.get("/api/districts?region=서울").json["districts"] == ["강남구", "마포구"]
+    assert client.get("/api/districts?region=경기").json["districts"] == ["수원시", "수원시 영통구", "수원시 팔달구"]
+    listing = client.get("/api/restaurants?region=경기&district=수원시").json
+    assert {store["id"] for store in listing["restaurants"]} == {"paldal", "yeongtong"}
+    listing = client.get("/api/restaurants?region=경기&district=수원시 영통구").json
+    assert [store["id"] for store in listing["restaurants"]] == ["yeongtong"]
+    assert client.get("/api/restaurants?region=경기&district=마포구").status_code == 400
+
+    result = client.post("/api/recommend", json={"query": "칼국수", "region": "서울", "district": "마포구",
+        "party_size": 2, "per_person_budget": 10000, "budget": 19000, "excluded_ingredients": ["해산물"]}).json
+    assert (result["region"], result["district"], result["people"], result["budget"]) == ("서울", "마포구", 2, 19000)
+    assert result["analysis"]["excluded_ingredients"] == ["해산물"]
+    assert [order["restaurant_id"] for order in result["results"]] == ["mapo"]
+    assert [(line["name"], line["quantity"]) for line in result["results"][0]["menus"]] == [("들깨칼국수", 2)]
+
+    exact_store = client.post("/api/recommend", json={"query": "mapo", "region": "서울", "district": "마포구",
+        "excluded_ingredients": ["해산물"]}).json
+    assert [menu["label"] for menu in exact_store["unavailable"][0]["restaurant"]["menus"]] == ["들깨칼국수"]
+
+
+@pytest.mark.parametrize("query", ["슬플때 먹을만한거 추천해줘", "울적해서 뭐 먹지?", "뭐 먹지?"])
+def test_short_situational_search_returns_real_store_and_menu(database, tmp_path, query):
+    calls = []
+
+    def suggest(text):
+        calls.append(text)
+        return ("원조치킨", "없는메뉴")
+
+    client = create_app(database, tmp_path / "ai-accounts.sqlite3", suggest_menus=suggest).test_client()
+    result = client.post("/api/recommend", json={"query": query}).json
+    assert calls == [query]
+    assert result["ai_status"] == "applied"
+    assert result["analysis"]["preferred_menus"] == ["원조치킨"]
+    assert result["results"][0]["restaurant_name"] == "다른 식당"
+    assert result["results"][0]["menus"][0]["name"] == "원조치킨"
+
+    filtered = client.post("/api/recommend", json={"query": query, "region": "서울"}).json
+    assert filtered["ai_status"] == "applied"
+    assert filtered["results"] == filtered["unavailable"] == []
+    assert calls == [query, query]
+
+
+def test_local_ai_runs_on_direct_and_filter_only_searches_but_not_feed(database, tmp_path):
+    queries = []
+
+    def suggest(query):
+        queries.append(query)
+        return ()
+
+    client = create_app(database, tmp_path / "ai-accounts.sqlite3", suggest_menus=suggest).test_client()
+    for query in ("삼겹살", "우리 식당", "둘이서 인당 만 원", "삼겹살"):
+        assert client.post("/api/recommend", json={"query": query}).json["ai_status"] == "checked"
+    assert client.get("/api/feed").status_code == 200
+    assert client.get("/api/restaurants").status_code == 200
+    assert queries == ["삼겹살", "우리 식당", "둘이서 인당 만 원", "삼겹살"]
 
 
 def test_broad_meat_search_uses_local_tags_without_network(client, monkeypatch):

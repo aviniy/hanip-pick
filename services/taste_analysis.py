@@ -146,6 +146,12 @@ def normalize(text):
     return "".join(unicodedata.normalize("NFKC", text).casefold().split())
 
 
+def suggestion_pattern(name):
+    term = normalize(name)
+    # '김치전'이나 '파전'이 '김치전골'이나 '대파전골'과 일치하지 않게 한다.
+    return re.compile(re.escape(term) + (r"(?!골)" if term.endswith("전") else ""))
+
+
 def word_index(field):
     index = {}
     for name, tag in FOOD_TAGS.items():
@@ -439,13 +445,14 @@ def menu_tags(label, category):
 
 
 class MenuMatcher:
-    def __init__(self, taste, broad, related_menus=None):
+    def __init__(self, taste, broad, related_menus=None, *, suggested=()):
         self.taste = taste
         self.literal = normalize(taste.literal)
         self.exclusions = tuple(normalize(word) for word in taste.excluded_literals)
         self.direct = tuple((normalize(phrase), phrase) for phrase in taste.direct_phrases)
         self.broad = broad
         self.related_menus = related_menus or {}
+        self.suggested = tuple((suggestion_pattern(name), name) for name in suggested)
         self.weights = {tag: FIELD_WEIGHTS[FOOD_TAGS[tag].field] for tag in taste.preferred}
         self.total_weight = sum(self.weights.values()) + (4 if self.literal else 0)
 
@@ -464,6 +471,12 @@ class MenuMatcher:
         if any(tag in tags for tag in self.taste.excluded) or any(term in label for term in self.exclusions):
             return None
         add_on = bool(ADD_ON_WORDS.search(label))
+        if self.suggested:
+            if not add_on and not SIDE_WORDS.search(label) and self.weights.keys() <= tags.keys():
+                for index, (pattern, suggestion) in enumerate(self.suggested):
+                    if pattern.search(label):
+                        return 100 - 12 * index, (*self.weights, suggestion), True
+            return 0, (), False
         if not self.total_weight:
             return 0, (), self.broad and not add_on and not SIDE_WORDS.search(label)
 

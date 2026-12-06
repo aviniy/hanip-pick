@@ -8,7 +8,7 @@ from services.catalog_search import candidate_stores
 from services.database_service import restaurant_summary
 from services.food_preferences import matched_choices
 from services.semantic_search import closest_intent, embedding, similar_menus
-from services.taste_analysis import AMOUNT, FOOD_TAGS, MAX_BUDGET, MenuMatcher, analyze_taste, menu_tags, money_amount, normalize
+from services.taste_analysis import AMOUNT, BUDGET, FOOD_TAGS, LABELED_BUDGET, MAX_BUDGET, MenuMatcher, analyze_taste, menu_tags, money_amount, normalize
 
 
 SORT_KEYS = {
@@ -110,24 +110,49 @@ def dish_group(label, category):
     return next((parent for parent in FOOD_TAGS[dish].related if FOOD_TAGS[parent].field == "menus"), dish)
 
 
-def recommend(catalog, query, region=None, category=None, budget=None, sort=None, *, choices=None, preference="", passes=(), repeat_dishes=(), verified_only=False):
+def recommend(catalog, query, region=None, category=None, budget=None, sort=None, *, choices=None, preference="",
+              passes=(), repeat_dishes=(), verified_only=False, suggest_menus=None, district=None,
+              party_size=None, per_person_budget=None, excluded_ingredients=()):
     home = query is None
     food_query, named_region, price_sort = search_context(query or "")
     food_query, people, per_budget = group_request(food_query)
+    people = party_size if party_size is not None else people
+    per_budget = min((amount for amount in (per_budget, per_person_budget) if amount is not None), default=None)
+    if named_region and named_region != region:
+        district = None
     region = named_region or region
     sort = sort or price_sort or "recommended"
     taste = analyze_taste(ANY_MEAL.sub(" ", food_query))
+    if excluded_ingredients:
+        taste = replace(taste, excluded=tuple(dict.fromkeys((*taste.excluded, *excluded_ingredients))))
     if people > 1 and normalize(taste.literal) in GROUP_MEAL_TERMS:
         taste = replace(taste, literal="", direct_phrases=())
     single_main = bool(SINGLE_MAIN.search(food_query))
     group_cap = min(MAX_BUDGET, per_budget * people) if per_budget is not None else None
     cap = min((value for value in (budget, taste.budget, group_cap) if value is not None), default=None)
     target_group_budget = people > 1 and cap is not None and sort == "recommended"
+    suggested = ()
+    ai_status = None
+    if not home and suggest_menus is not None:
+        model_query = LABELED_BUDGET.sub(" ", BUDGET.sub(" ", food_query))
+        model_query = " ".join(model_query.split()) or query
+        if excluded_ingredients:
+            model_query += ". " + ", ".join(excluded_ingredients) + " 제외"
+        suggestions = suggest_menus(model_query)
+        ai_status = "unavailable" if suggestions is None else "checked"
+        explicit_dish = any(FOOD_TAGS[tag].field == "menus" for tag in taste.preferred)
+        if suggestions and not explicit_dish:
+            direct = tuple(dict.fromkeys(normalize(term) for term in (taste.literal, *taste.direct_phrases) if term))
+            if not direct or not catalog.has_named_item(direct, region, category, verified_only, district):
+                ai_status = "applied"
+                suggested = suggestions
+                taste = replace(taste, literal="", direct_phrases=())
     catalog_query = None if home else food_query
     if people > 1 and not (taste.literal or taste.preferred):
         catalog_query = ""
     stores, selection_limited = candidate_stores(
-        catalog, region, category, catalog_query, taste, sort, cap, choices, preference, verified_only,
+        catalog, region, category, catalog_query, taste, sort, cap, choices, preference, verified_only, suggested,
+        district=district,
     )
     broad = home or people > 1 or cap is not None or bool(taste.excluded or taste.excluded_literals or price_sort or named_region or ANY_MEAL.search(food_query))
     related = {}
@@ -144,21 +169,23 @@ def recommend(catalog, query, region=None, category=None, budget=None, sort=None
                     taste = replace(taste, preferred=tuple(dict.fromkeys((*taste.preferred, inferred))), literal="")
                 elif CONVERSATION.search(food_query) or len(taste.literal.split()) > 1:
                     related = similar_menus(taste.literal, names)
-    matcher = MenuMatcher(taste, broad, related)
-    ranking_text = " ".join((*taste.preferred, context)).strip()
+    matcher = MenuMatcher(taste, broad, related, suggested=suggested)
+    ranking_text = " ".join((*taste.preferred, *suggested, context)).strip()
     if not ranking_text and people == 1:
         ranking_text = food_query
     query_vector = embedding(ranking_text) if ranking_text else None
     saved_menu = MenuMatcher(analyze_taste(preference), False) if home and preference else None
-    name_terms = [normalize(food_query)] if food_query else []
+    name_terms = [normalize(food_query)] if food_query and not suggested else []
     if taste.literal and not taste.preferred:
         name_terms.append(normalize(taste.literal))
 
     passed_names = {normalize(dish) for dish in passes}
     ordered_names = {normalize(dish) for dish in repeat_dishes}
+    matched_suggestions = set()
     results, unavailable = [], []
     for store in stores:
         selected, matched = {}, []
+        allowed_previews = [] if excluded_ingredients else None
         profile_hits = {}
         for menu in store["menus"]:
             if home and ordered_names and normalize(dish_group(menu["label"], store["category"])) in ordered_names:
@@ -169,6 +196,8 @@ def recommend(catalog, query, region=None, category=None, budget=None, sort=None
             rating = matcher.rate(menu["label"], store["category"])
             if rating is None:
                 continue
+            if allowed_previews is not None:
+                allowed_previews.append(menu)
             score, tags, core = rating
             if people > 1 and core and not matcher.group_serving(menu["label"], store["category"]):
                 score, tags, core = 0, (), False
@@ -176,6 +205,8 @@ def recommend(catalog, query, region=None, category=None, budget=None, sort=None
                 continue
             if core:
                 matched.append(menu)
+                if suggested:
+                    matched_suggestions.add(tags[-1])
                 if home:
                     hits = matched_choices(choices or {}, menu["label"], store["category"])
                     if saved_menu and (saved := saved_menu.rate(menu["label"], store["category"])) and saved[2]:
@@ -186,12 +217,12 @@ def recommend(catalog, query, region=None, category=None, budget=None, sort=None
                 selected[menu["menu_id"]] = (menu, score, tags, core)
 
         name = normalize(store["name"])
-        if not matched and not any(term in name for term in name_terms):
+        if not matched and (allowed_previews == [] or not any(term in name for term in name_terms)):
             continue
         minimum = store["minimum"]
         if profile_hits:
             matched.sort(key=lambda m: len(profile_hits.get(m["menu_id"], ())), reverse=True)
-        summary = restaurant_summary(store, matched if matched else None)
+        summary = restaurant_summary(store, matched or allowed_previews)
         best_profile_score = max((len(profile_hits[i]) for i in selected if i in profile_hits), default=0)
         core_ids = {menu_id for menu_id, (_, _, _, core) in selected.items()
                     if core and len(profile_hits.get(menu_id, ())) == best_profile_score}
@@ -270,10 +301,14 @@ def recommend(catalog, query, region=None, category=None, budget=None, sort=None
         unavailable.sort(key=lambda entry: -len(entry["matched_choices"]))
     elif sort == "total_price":
         unavailable.sort(key=lambda entry: entry["matched_menu_price"] or float("inf"))
+    analysis = taste.as_dict()
+    analysis["preferred_menus"].extend(name for name in suggested if name in matched_suggestions)
     return {
         "success": True, "mode": "local", "view": "feed" if home else "search",
+        **({"ai_status": ai_status} if ai_status else {}),
         "notice": "메뉴명과 분류를 바탕으로 조건을 적용했어요. 표기에 없는 재료는 가게에 확인해 주세요.",
-        "budget": cap, "people": people, "per_person_budget": per_budget, "region": region, "sort": sort, "analysis": taste.as_dict(),
+        "budget": cap, "people": people, "per_person_budget": per_budget, "region": region, "sort": sort, "analysis": analysis,
+        **({"district": district} if district else {}),
         "results": results, "unavailable": unavailable, "selection_limited": selection_limited,
     }
 

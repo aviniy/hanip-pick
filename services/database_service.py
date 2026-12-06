@@ -1,8 +1,10 @@
 from contextlib import closing
+from functools import lru_cache
 from pathlib import Path
+import re
 import sqlite3
 
-from import_catalog import MINIMUM_COLUMNS, REGIONS, VERIFIED_MINIMUM
+from import_catalog import MINIMUM_COLUMNS, REGIONS, REGION_ALIASES, VERIFIED_MINIMUM
 
 
 STORE_SELECT = f"""
@@ -19,12 +21,31 @@ MENU_COLUMNS = """
 """
 
 
-def store_filters(region, category, store_ids):
+ADDRESS_REGIONS = {base + suffix for base in (*REGIONS, *REGION_ALIASES)
+                   for suffix in ("", "시", "도", "특별시", "광역시", "특별자치시", "특별자치도")}
+DISTRICT_PART = re.compile(r"[가-힣]{1,12}[시군구]")
+
+
+def address_district(address):
+    fields = (address or "").split(maxsplit=3)
+    if fields and fields[0] in ADDRESS_REGIONS:
+        fields = fields[1:]
+    if not fields or not DISTRICT_PART.fullmatch(fields[0]):
+        return ""
+    if fields[0].endswith("시") and len(fields) > 1 and fields[1].endswith("구") and DISTRICT_PART.fullmatch(fields[1]):
+        return f"{fields[0]} {fields[1]}"
+    return fields[0]
+
+
+def store_filters(region, category, store_ids, district=None):
     conditions, values = [], []
     for column, value in (("s.region", region), ("c.name", category)):
         if value is not None:
             conditions.append(f"{column} = ?")
             values.append(value)
+    if district:
+        conditions.append("instr(district_name(s.address) || ' ', ? || ' ') = 1")
+        values.append(district)
     if store_ids is not None:
         conditions.append("s.id IN (" + ",".join("?" for _ in store_ids) + ")")
         values.extend(store_ids)
@@ -49,6 +70,7 @@ class Catalog:
     def connect(self):
         db = sqlite3.connect(self.uri, uri=True)
         db.row_factory = sqlite3.Row
+        db.create_function("district_name", 1, address_district, deterministic=True)
         return closing(db)
 
     def health(self):
@@ -64,8 +86,29 @@ class Catalog:
             names = {row[0] for row in db.execute("SELECT DISTINCT region FROM stores")}
         return [name for name in (*REGIONS, *sorted(names.difference(REGIONS))) if name in names]
 
-    def restaurant_page(self, region, category, store_ids, verified, sort, page, limit):
-        conditions, values = store_filters(region, category, store_ids)
+    @lru_cache(maxsize=32)
+    def districts(self, region):
+        with self.connect() as db:
+            areas = {district for (district,) in db.execute(
+                "SELECT DISTINCT district_name(address) FROM stores WHERE region = ?", (region,)) if district}
+        areas.update(area.split()[0] for area in tuple(areas))
+        return sorted(areas)
+
+    def has_named_item(self, terms, region, category, verified, district=None):
+        conditions, values = store_filters(region, category, None, district)
+        if verified:
+            conditions.append(VERIFIED_MINIMUM)
+        placeholders = ", ".join("?" for _ in terms)
+        conditions.append(
+            f"(lower(replace(s.name, ' ', '')) IN ({placeholders}) OR EXISTS "
+            f"(SELECT 1 FROM menus m WHERE m.store_id = s.id AND lower(replace(m.label, ' ', '')) IN ({placeholders})))"
+        )
+        with self.connect() as db:
+            return db.execute("SELECT 1" + STORE_FROM + where_clause(conditions) + " LIMIT 1",
+                              (*values, *terms, *terms)).fetchone() is not None
+
+    def restaurant_page(self, region, category, store_ids, verified, sort, page, limit, *, district=None):
+        conditions, values = store_filters(region, category, store_ids, district)
         with self.connect() as db:
             db.execute("BEGIN")
             count, verified_count = db.execute(

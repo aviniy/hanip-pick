@@ -374,7 +374,8 @@ function installDelivery({ accounts, api, element, won, render, minimumLabel, re
     const left = Math.max(0, (store.minimum ?? 0) - total);
     const address = button(library.address || "배달 주소 설정", "address-link", editAddress);
     address.disabled = pending;
-    const submit = button(pending ? "주문 중…" : `${won(total)} 배달하기`, "account-submit", () => library.address ? placeOrder() : editAddress());
+    const label = library.address ? `${won(total)} 배달하기` : "배달 주소 설정";
+    const submit = button(pending ? "주문 중…" : label, "account-submit", () => library.address ? placeOrder() : editAddress());
     submit.disabled = pending || !total || left > 0;
     const tools = element("div", "cart-tools");
     tools.append(address);
@@ -387,7 +388,7 @@ function installDelivery({ accounts, api, element, won, render, minimumLabel, re
     }
     footer.replaceChildren(tools);
     if (left) footer.append(element("p", "quiet", `최소 주문까지 ${won(left)} 남았어요.`));
-    footer.append(submit);
+    footer.append(submit, element("p", "quiet", "결제·배송 없이 이 기기의 주문 내역에 기록됩니다."));
     footer.hidden = false;
   }
 
@@ -407,7 +408,7 @@ function installDelivery({ accounts, api, element, won, render, minimumLabel, re
       controls();
       refreshFeed();
       if (current === version) {
-        show("complete", "배달 완료");
+        show("complete", "배달이 완료됐어요");
         body.append(orderCard(order), button("주문 내역 보기", "account-button", history));
         id("delivery-title").focus();
       } else {

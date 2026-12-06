@@ -12,6 +12,10 @@
 !dist/*.html
 !dist/*.css
 !dist/*.webp
+!dist/assets
+!dist/assets/*
+!dist/PretendardVariable.woff2
+!dist/Pretendard-OFL.txt
 !data
 !data/restaurants.sqlite3
 !models

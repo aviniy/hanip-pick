@@ -13,13 +13,14 @@ from services.food_preferences import CHOICE_OPTIONS
 from services.database_service import Catalog, restaurant_summary
 from services.demo import demo_routes, repeat_state, today_passes
 from services.recommendation_service import SORT_KEYS, menu_is_orderable, recommend
-from services.taste_analysis import MAX_BUDGET
+from services.taste_analysis import FOOD_TAGS, MAX_BUDGET
 
 
 ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist"
 DATABASE = ROOT / "data" / "restaurants.sqlite3"
 USERNAME = re.compile(r"[A-Za-z0-9_]{3,24}")
+INGREDIENT_FILTERS = {name for name, tag in FOOD_TAGS.items() if tag.field == "ingredients"}
 
 
 class InvalidInput(Exception):
@@ -64,7 +65,7 @@ def account_credentials(payload, minimum_length):
     return username.strip().lower(), password
 
 
-def create_app(database=None, accounts_database=None):
+def create_app(database=None, accounts_database=None, *, suggest_menus=None, session_cookie_name="hanip_pick_session"):
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = 8192
     app.json.ensure_ascii = False
@@ -88,7 +89,7 @@ def create_app(database=None, accounts_database=None):
     app.config.update(
         SECRET_KEY=signing_key,
         SESSION_COOKIE_SECURE=hosted,
-        SESSION_COOKIE_NAME="hanip_pick_session",
+        SESSION_COOKIE_NAME=session_cookie_name,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
     )
@@ -133,9 +134,16 @@ def create_app(database=None, accounts_database=None):
     def index():
         return send_from_directory(DIST, "index.html")
 
-    @app.get("/<any(style.css,app.js,catalog.js,grill.webp,account.js,delivery.js):filename>")
+    @app.get(
+        "/<any(style.css,app.js,catalog.js,grill.webp,dinner.webp,bibimbap.webp,"
+        "'ai-search.webp','hanip-icon.webp','hanip-mark.webp',PretendardVariable.woff2,account.js,delivery.js,discovery.js):filename>"
+    )
     def asset(filename):
         return send_from_directory(DIST, filename)
+
+    @app.get("/assets/<path:filename>")
+    def frontend_asset(filename):
+        return send_from_directory(DIST / "assets", filename)
 
     @app.get("/api/health")
     def health():
@@ -149,6 +157,17 @@ def create_app(database=None, accounts_database=None):
     @app.get("/api/regions")
     def regions():
         return jsonify(success=True, regions=catalog.regions())
+
+    @app.get("/api/districts")
+    def district_options():
+        region = optional_text(request.args.get("region"), "지역")
+        return jsonify(success=True, districts=catalog.districts(region) if region else [])
+
+    def district_filter(region, value):
+        district = optional_text(value, "시·군·구", 40)
+        if district and (not region or district not in catalog.districts(region)):
+            raise InvalidInput("선택한 지역에서 시·군·구를 다시 선택해 주세요.")
+        return district
 
     @app.get("/api/restaurants")
     def restaurants():
@@ -168,7 +187,8 @@ def create_app(database=None, accounts_database=None):
             raise InvalidInput("페이지와 페이지 크기는 정수로 입력해 주세요.") from None
         if page < 1 or not 1 <= limit <= 100:
             raise InvalidInput("페이지는 1 이상, 페이지 크기는 1~100으로 입력해 주세요.")
-        listing = catalog.restaurant_page(region, category, store_ids or None, verified, sort, page, limit)
+        district = district_filter(region, request.args.get("district"))
+        listing = catalog.restaurant_page(region, category, store_ids or None, verified, sort, page, limit, district=district)
         return jsonify(success=True, **listing)
 
     @app.get("/api/restaurants/<restaurant_id>")
@@ -194,6 +214,17 @@ def create_app(database=None, accounts_database=None):
         budget = payload.get("budget")
         if budget is not None and (type(budget) is not int or not 1 <= budget <= MAX_BUDGET):
             raise InvalidInput(f"budget은 1~{MAX_BUDGET:,} 사이의 정수여야 합니다.")
+        party_size = payload.get("party_size")
+        if party_size is not None and (type(party_size) is not int or not 1 <= party_size <= 6):
+            raise InvalidInput("함께 먹을 인원은 1~6명으로 선택해 주세요.")
+        per_person_budget = payload.get("per_person_budget")
+        if per_person_budget is not None and (type(per_person_budget) is not int or not 1 <= per_person_budget <= MAX_BUDGET):
+            raise InvalidInput(f"1인 예산은 1~{MAX_BUDGET:,}원으로 입력해 주세요.")
+        excluded = payload.get("excluded_ingredients", [])
+        if (not isinstance(excluded, list) or len(excluded) > len(INGREDIENT_FILTERS)
+                or any(not isinstance(name, str) or name not in INGREDIENT_FILTERS for name in excluded)):
+            raise InvalidInput("목록에 있는 제외 재료를 선택해 주세요.")
+        district = district_filter(region, payload.get("district"))
         sort = payload.get("sort")
         if "sort" in payload and (not isinstance(sort, str) or sort not in SORT_KEYS):
             raise InvalidInput("지원하지 않는 정렬 방식입니다.")
@@ -201,7 +232,9 @@ def create_app(database=None, accounts_database=None):
         if type(verified) is not bool:
             raise InvalidInput("최소 주문금액 확인 여부를 선택해 주세요.")
         try:
-            data = recommend(catalog, query, region, category, budget, sort, verified_only=verified)
+            data = recommend(catalog, query, region, category, budget, sort, verified_only=verified,
+                             suggest_menus=suggest_menus if not hosted else None, district=district,
+                             party_size=party_size, per_person_budget=per_person_budget, excluded_ingredients=excluded)
         except ValueError as error:
             raise InvalidInput(str(error)) from error
         response = jsonify(data)
@@ -213,6 +246,7 @@ def create_app(database=None, accounts_database=None):
         account = current_account()
         region = optional_text(request.args.get("region", account["region"] if account else None), "region")
         category = optional_text(request.args.get("category"), "category")
+        district = district_filter(region, request.args.get("district"))
         passes = set()
         ordered = []
         if account:
@@ -225,7 +259,7 @@ def create_app(database=None, accounts_database=None):
             catalog, None, region, category,
             choices=json.loads(account["taste_choices"]) if account else {},
             preference=account["preference"] if account else "",
-            passes=passes, repeat_dishes=ordered, verified_only=verified_filter(),
+            passes=passes, repeat_dishes=ordered, verified_only=verified_filter(), district=district,
         ))
         response.cache_control.no_store = True
         response.vary.add("Cookie")
@@ -341,10 +375,11 @@ def run_local():
     from http.client import HTTPConnection, HTTPException
     import webbrowser
     from werkzeug.serving import make_server
+    from services.local_menu_model import MODEL_NAME, running_menu_model
 
     parser = argparse.ArgumentParser(description="한입픽 로컬 시연 서버")
     parser.add_argument("--open", action=argparse.BooleanOptionalAction, default=False, help="기본 브라우저에서 한입픽 열기")
-    parser.add_argument("--port", type=int, default=5080, help="로컬 서버 포트 (기본값 5080)")
+    parser.add_argument("--port", type=int, default=5081, help="로컬 서버 포트 (기본값 5081)")
     options = parser.parse_args()
     if not 1 <= options.port <= 65535:
         parser.error("포트는 1~65535 사이로 입력해 주세요.")
@@ -372,22 +407,26 @@ def run_local():
             webbrowser.open(url)
         return
 
-    local_app = create_app(accounts_database=ROOT / "instance" / "accounts.sqlite3")
+    try:
+        with running_menu_model(ROOT / ".hanip-runtime" / "llm") as suggest_menus:
+            local_app = create_app(accounts_database=ROOT / "instance" / "accounts.sqlite3", suggest_menus=suggest_menus,
+                                   session_cookie_name="hanip_pick_preview_session")
 
-    @local_app.after_request
-    def identify_local_server(response):
-        if request.endpoint == "health":
-            response.headers["X-Hanip-Local"] = "1"
-        return response
+            @local_app.after_request
+            def identify_local_server(response):
+                if request.endpoint == "health":
+                    response.headers["X-Hanip-Local"] = "1"
+                return response
 
-    with make_server(host, port, local_app, threaded=True) as server:
-        print(f"한입픽 {url}  (종료: Ctrl+C)", flush=True)
-        if options.open:
-            webbrowser.open(url)
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
+            with make_server(host, port, local_app, threaded=True) as server:
+                if suggest_menus:
+                    print(f"로컬 AI 검색: {MODEL_NAME}", flush=True)
+                print(f"한입픽 {url}  (종료: Ctrl+C)", flush=True)
+                if options.open:
+                    webbrowser.open(url)
+                server.serve_forever()
+    except KeyboardInterrupt:
+        pass
 
 
 if __name__ == "__main__":

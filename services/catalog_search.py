@@ -6,7 +6,7 @@ from import_catalog import DEFAULT_MINIMUM_WON, VERIFIED_MINIMUM
 from services.database_service import STORE_FROM, store_filters, where_clause
 from services.food_preferences import AROMAS, FLAVORS
 from services.semantic_search import closest_intent
-from services.taste_analysis import FOOD_TAGS, analyze_taste, normalize
+from services.taste_analysis import FOOD_TAGS, analyze_taste, normalize, suggestion_pattern
 
 
 SMALL_CATALOG = 545
@@ -24,7 +24,19 @@ def tag_pattern(tag):
 TAG_PATTERNS = {tag: tag_pattern(tag) for tag in FOOD_TAGS}
 
 
-def match_ranker(query, taste, choices, preference):
+def match_ranker(query, taste, choices, preference, suggested):
+    if suggested:
+        patterns = tuple(map(suggestion_pattern, suggested))
+
+        def rank_suggestion(name, cuisine, labels):
+            menu = normalize(labels or "")
+            for index, pattern in enumerate(patterns):
+                if pattern.search(menu):
+                    return 3, (index,)
+            return 0, (len(patterns),)
+
+        return rank_suggestion
+
     home = query is None
     profile = analyze_taste(preference) if home and preference else taste
     direct = tuple(dict.fromkeys(normalize(p) for p in (*profile.direct_phrases, profile.literal) if p))
@@ -69,12 +81,12 @@ def match_ranker(query, taste, choices, preference):
     return rank
 
 
-def candidate_stores(catalog, region, category, query, taste, sort, cap, choices, preference, verified_only):
+def candidate_stores(catalog, region, category, query, taste, sort, cap, choices, preference, verified_only, suggested=(), *, district=None):
     """지역·분류·배달 조건에 맞는 전체 가게에서 후보를 고른 뒤 그 가게의 메뉴를 모두 로드한다."""
     with catalog.connect() as db:
         large = db.execute("SELECT 1 FROM stores LIMIT 1 OFFSET ?", (SMALL_CATALOG,)).fetchone()
         limit = CANDIDATE_LIMIT if large else SMALL_CATALOG
-        conditions, values = store_filters(region, category, None)
+        conditions, values = store_filters(region, category, None, district)
         if verified_only:
             conditions.append(VERIFIED_MINIMUM)
         where = where_clause(conditions)
@@ -82,7 +94,7 @@ def candidate_stores(catalog, region, category, query, taste, sort, cap, choices
         if len(scoped) <= limit:
             return catalog.restaurants(store_ids=[row[0] for row in scoped]), False
 
-        match = match_ranker(query, taste, choices, preference)
+        match = match_ranker(query, taste, choices, preference, suggested)
         menu_text = "(SELECT group_concat(m.label, char(0)) FROM menus m WHERE m.store_id = s.id)" if match else "NULL"
         joins = STORE_FROM
         if db.execute("SELECT 1 FROM sqlite_master WHERE name = 'store_menu_stats' AND type = 'table'").fetchone():

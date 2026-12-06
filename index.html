@@ -4,14 +4,28 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>한입픽</title>
+  <link rel="icon" href="dist/assets/bowl.svg">
+  <style>
+    @font-face { font-family:Pretendard; src:url("dist/PretendardVariable.woff2") format("woff2"); font-weight:45 920; }
+    body { min-height:100vh; min-height:100svh; margin:0; display:grid; place-items:center; color:#222321; background:#f7f6f2; font:16px/1.6 Pretendard,system-ui,sans-serif; }
+    main { width:min(360px,calc(100% - 64px)); padding:38px 0; }
+    img { width:48px; height:48px; border-radius:12px; }
+    h1 { margin:12px 0; font-size:36px; letter-spacing:-.06em; }
+    p { color:#676761; word-break:keep-all; }
+    a { display:inline-block; margin-top:8px; padding:11px 17px; border-radius:8px; background:#b43d26; color:white; font-weight:700; text-decoration:none; }
+  </style>
 </head>
 <body>
-  <p id="local-help" hidden>같은 폴더의 <strong>한입픽 실행.cmd</strong>를 더블클릭하면 시연 화면이 열려요.</p>
+  <main>
+  <img src="dist/assets/bowl.svg" alt="">
+  <h1>한입픽</h1>
+  <p id="local-help" hidden>같은 폴더의 <strong>실행파일.cmd</strong>를 더블클릭하면 브라우저에서 한입픽이 열려요.</p>
   <p><a id="open-app" href="https://hanip-pick.vercel.app/">한입픽 열기</a></p>
+  </main>
   <script>
     const link = document.getElementById("open-app");
     if (location.protocol === "file:" || ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) {
-      link.href = "http://127.0.0.1:5080/" + location.search + location.hash;
+      link.href = "http://127.0.0.1:5081/" + location.search + location.hash;
       link.textContent = "실행 중인 로컬 한입픽 열기";
       document.getElementById("local-help").hidden = false;
     } else {

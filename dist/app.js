@@ -2,16 +2,38 @@
 
 let staticOnly = location.protocol === "file:";
 let stores = [];
+const searchForm = document.querySelector("#search-form");
 const searchField = document.querySelector("#query");
+const clearQuery = document.querySelector("#clear-query");
+const budgetField = document.querySelector("#search-budget");
+const districtControl = document.querySelector("#district-control");
+const districtField = document.querySelector("#district");
+const partyField = document.querySelector("#party-size");
+const personBudgetField = document.querySelector("#person-budget");
+const advancedFilters = document.querySelector("#advanced-filters");
+const ingredientFields = [...document.querySelectorAll(".ingredient-options input")];
+const budgetPresets = [...document.querySelectorAll("[data-budget]")];
+const verifiedField = document.querySelector("#verified-only");
+const filterPanel = document.querySelector("#filter-panel");
+const filterToggle = document.querySelector("#toggle-filters");
+const filterCount = document.querySelector("#filter-count");
+const applyBudget = document.querySelector("#apply-budget");
+const resetFilters = document.querySelector("#reset-filters");
+const saveButton = document.querySelector("#save-search");
+const pickButton = document.querySelector("#pick-store");
 const resultsSection = document.querySelector("#results");
+const menuDiscovery = document.querySelector("#menu-discovery");
 const resultsTitle = document.querySelector("#results-title");
 const summary = document.querySelector("#summary");
+const aiSearchWait = document.querySelector("#ai-search-wait");
+const searchWaitMessage = aiSearchWait.querySelector("p").textContent;
+const searchWaitDelay = 220;
 const feedback = document.querySelector("#search-feedback");
 const tasteAnalysis = document.querySelector("#taste-analysis");
 const comboNote = document.querySelector("#combo-note");
-const listHead = document.querySelector("#list-head");
 const grid = document.querySelector("#stores");
 const categoryField = document.querySelector("#category");
+const browseCategories = document.querySelector("#browse-categories");
 const resultCategories = document.querySelector("#result-categories");
 const sortField = document.querySelector("#sort");
 const excessOption = sortField.querySelector('option[value="excess"]');
@@ -31,6 +53,11 @@ function won(amount) {
 const state = { query: "", rawQuery: "", page: 1, resultCategory: "", response: null, listing: null, pending: null, error: "" };
 let activeAccount = null;
 let regionPicked = false;
+let catalogReady = false;
+let districtRequest;
+let completedSearch;
+let pickCandidates = [];
+let lastPick;
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -43,10 +70,123 @@ function normalize(value) {
   return value.normalize("NFKC").toLocaleLowerCase("ko").replace(/\s+/g, "");
 }
 
+function selectedBudget(field = budgetField) {
+  return !staticOnly && field.value && field.validity.valid ? field.valueAsNumber : null;
+}
+
+function recommendationFilters() {
+  return {
+    budget: selectedBudget(),
+    partySize: !staticOnly ? Number(partyField.value) || null : null,
+    perPerson: selectedBudget(personBudgetField),
+    excluded: staticOnly ? [] : ingredientFields.filter(field => field.checked).map(field => field.value).sort(),
+  };
+}
+
+function searchSettings() {
+  return { query: state.rawQuery, region: regionField.value, district: districtField.value,
+    category: categoryField.value, verified: !staticOnly && verifiedField.checked, sort: sortField.value,
+    ...recommendationFilters() };
+}
+
+function hasRecommendationFilters({ budget, partySize, perPerson, excluded }) {
+  return Boolean(budget || partySize || perPerson || excluded.length);
+}
+
+function updateFilterControls() {
+  const settings = searchSettings();
+  const count = [settings.region, settings.district, settings.category, settings.budget, settings.partySize,
+    settings.perPerson, settings.excluded.length, settings.verified].filter(Boolean).length;
+  filterCount.hidden = !count;
+  filterCount.textContent = String(count);
+  resetFilters.hidden = !(count || budgetField.value || personBudgetField.value || sortField.value !== "default");
+  applyBudget.hidden = state.query || !hasRecommendationFilters(settings);
+  for (const preset of budgetPresets) preset.setAttribute("aria-pressed", String(Number(preset.dataset.budget) === settings.budget));
+}
+
+function readSearchField() {
+  state.rawQuery = searchField.value.trim();
+  state.query = normalize(state.rawQuery) || (hasRecommendationFilters(recommendationFilters()) ? "뭐먹지?" : "");
+  clearQuery.hidden = !searchField.value;
+}
+
+function saveSearchAddress(push = false) {
+  if (staticOnly || !catalogReady) return;
+  const url = new URL(location.href);
+  const filters = searchSettings();
+  const values = { q: filters.query, region: filters.region, district: filters.district, category: filters.category,
+    budget: state.query ? filters.budget : null, party: state.query ? filters.partySize : null,
+    per: state.query ? filters.perPerson : null, without: state.query ? filters.excluded.join(",") : "",
+    verified: filters.verified ? "1" : "",
+    sort: sortField.value === "default" ? "" : sortField.value };
+  for (const [name, value] of Object.entries(values)) {
+    if (value) url.searchParams.set(name, value); else url.searchParams.delete(name);
+  }
+  if (url.href !== location.href) window.history[push ? "pushState" : "replaceState"](null, "", url);
+}
+
+function setSelect(field, value) {
+  field.value = Array.from(field.options).some(option => option.value === value) ? value : field.options[0].value;
+}
+
+function readBudget(value) {
+  const budget = Number(value);
+  return Number.isInteger(budget) && budget > 0 && budget <= 1000000 ? String(budget) : "";
+}
+
+function restoreAdvanced({ partySize, perPerson, excluded = [] }) {
+  setSelect(partyField, String(partySize || ""));
+  personBudgetField.value = readBudget(perPerson);
+  for (const field of ingredientFields) field.checked = excluded.includes(field.value);
+  advancedFilters.open = Boolean(partyField.value || personBudgetField.value || excluded.some(Boolean));
+}
+
+async function loadDistricts(preferred = "") {
+  districtRequest?.abort();
+  districtField.replaceChildren(new Option("전체 시·군·구", ""));
+  districtField.disabled = true;
+  const region = regionField.value;
+  districtControl.hidden = staticOnly || !region;
+  if (districtControl.hidden) return true;
+
+  const request = new AbortController();
+  districtRequest = request;
+  try {
+    const { districts } = await api(`/api/districts?${new URLSearchParams({ region })}`, { signal: request.signal });
+    if (request.signal.aborted || regionField.value !== region) return false;
+    districtField.append(...districts.map(name => new Option(name, name)));
+    districtField.disabled = !districts.length;
+    districtControl.hidden = !districts.length;
+    setSelect(districtField, preferred);
+    return true;
+  } catch {
+    if (request.signal.aborted) return false;
+    districtField.options[0].textContent = "시·군·구 불러오기 실패";
+    return true;
+  }
+}
+
+function restoreSearchAddress() {
+  const params = new URLSearchParams(location.search);
+  searchField.value = (params.get("q") || "").slice(0, 100);
+  setSelect(regionField, params.get("region"));
+  setSelect(categoryField, params.get("category"));
+  setSelect(sortField, params.get("sort"));
+  budgetField.value = readBudget(params.get("budget"));
+  restoreAdvanced({ partySize: params.get("party"), perPerson: params.get("per"),
+    excluded: (params.get("without") || "").split(",") });
+  verifiedField.checked = params.get("verified") === "1";
+  readSearchField();
+  if (state.query || regionField.value || categoryField.value || verifiedField.checked) regionPicked = true;
+  return loadDistricts(params.get("district"));
+}
+
 function menuRow(menu, matched = false) {
   const row = element("li", matched ? "menu-row matched" : "menu-row");
   const name = element("span", "menu-name", menu.label);
-  if (menu.quantity > 1) name.append(element("small", "menu-quantity", ` × ${menu.quantity}`));
+  if (menu.quantity > 1 || (menu.quantity === 1 && state.response?.people > 1)) {
+    name.append(element("small", "menu-quantity", ` × ${menu.quantity}`));
+  }
   row.append(name);
   if (menu.price) {
     const price = element("span", "menu-price", menu.price);
@@ -57,6 +197,7 @@ function menuRow(menu, matched = false) {
 }
 
 function minimumLabel(store) {
+  if (!Number.isFinite(store.minimum)) return "최소 주문금액 정보 없음";
   return `배달 최소 주문 · ${won(store.minimum)}`;
 }
 
@@ -76,7 +217,22 @@ async function api(path, options) {
   return data;
 }
 
-function fillDetails(store, preferred, menuError = "") {
+function copyButton(label, content) {
+  const button = element("button", "store-details copy-details", label);
+  button.type = "button";
+  button.setAttribute("aria-live", "polite");
+  button.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(content);
+      button.textContent = "복사했어요";
+    } catch {
+      button.textContent = "클립보드 복사 실패";
+    }
+  });
+  return button;
+}
+
+function fillDetails(store, preferred, menuError = "", recommendation = null) {
   document.querySelector("#dialog-title").textContent = store.name;
   document.querySelector("#dialog-category").textContent = store.category;
   document.querySelector("#dialog-category").className = "card-category";
@@ -89,7 +245,8 @@ function fillDetails(store, preferred, menuError = "") {
     info.append(phone);
   }
   info.append(element("p", "minimum", minimumLabel(store)));
-  if (!staticOnly && store.menus.length) info.append(delivery.orderButton(store));
+  if (store.address) info.append(copyButton("주소 복사", store.address));
+  if (!staticOnly && store.menus.length && !recommendation) info.append(delivery.orderButton(store));
   for (const item of store.menu_sources || []) {
     let url;
     try { url = new URL(item.source_url); } catch { /* 링크 없는 자료도 출처를 표시한다. */ }
@@ -105,9 +262,47 @@ function fillDetails(store, preferred, menuError = "") {
   }
 
   const menu = element("ul", "menu-list");
-  for (const item of store.menus) menu.append(menuRow(item, preferred.has(item.menu_id) || matchesMenu(item)));
-  if (!store.menus.length) menu.append(element("li", "address", "가져온 메뉴 정보가 없습니다."));
-  dialogBody.replaceChildren(info, element("h3", "", store.delivery ? "배달 메뉴" : "등록된 메뉴"), menu);
+  const menuCount = element("p", "quiet", "");
+  menuCount.setAttribute("role", "status");
+  function listMenus(query = "", pricedOnly = false) {
+    const term = normalize(query);
+    const items = store.menus.filter(item => (!term || normalize(item.label).includes(term)) &&
+      (!pricedOnly || Number.isFinite(item.lowest)));
+    menu.replaceChildren(...items.map(item => menuRow(item, preferred.has(item.menu_id) || matchesMenu(item))));
+    if (!items.length) menu.append(element("li", "address", store.menus.length ? "조건에 맞는 메뉴가 없어요." : "가져온 메뉴 정보가 없습니다."));
+    menuCount.textContent = `${items.length}개 메뉴`;
+  }
+  listMenus();
+  const content = [info];
+  if (recommendation?.menus?.length) {
+    const combo = element("section", "detail-combination");
+    const total = `주문 합계 ${won(recommendation.total_price)}`;
+    const text = [store.name, ...recommendation.menus.map(line => `${line.name} × ${line.quantity} · ${won(line.unit_price * line.quantity)}`), total].join("\n");
+    const actions = element("div", "detail-combination-actions");
+    actions.append(copyButton("조합 복사", text));
+    if (!staticOnly) actions.append(delivery.orderButton(store, recommendation));
+    combo.append(element("h3", "", "추천 주문 조합"), recommendationMenus(recommendation, store),
+      element("strong", "", total), actions);
+    content.push(combo);
+  }
+  content.push(element("h3", "", store.delivery ? "배달 메뉴" : "등록된 메뉴"));
+  if (store.menus.length && !menuError) {
+    const tools = element("div", "detail-menu-tools");
+    const query = element("input");
+    query.type = "search";
+    query.placeholder = "이 가게 메뉴에서 찾기";
+    query.setAttribute("aria-label", "이 가게 메뉴에서 찾기");
+    const priced = element("input");
+    priced.type = "checkbox";
+    const label = element("label");
+    label.append(priced, document.createTextNode("가격이 있는 메뉴만"));
+    query.addEventListener("input", () => listMenus(query.value, priced.checked));
+    priced.addEventListener("change", () => listMenus(query.value, priced.checked));
+    tools.append(query, label, menuCount);
+    content.push(tools);
+  }
+  content.push(menu);
+  dialogBody.replaceChildren(...content);
   if (menuError) dialogBody.append(element("p", "search-feedback", menuError));
 }
 
@@ -117,15 +312,15 @@ async function showDetails(store, recommendation) {
   detailRequest?.abort();
   const controller = new AbortController();
   detailRequest = controller;
-  fillDetails(store, preferred, staticOnly ? "" : "전체 메뉴를 불러오는 중이에요.");
+  fillDetails(store, preferred, staticOnly ? "" : "전체 메뉴를 불러오는 중이에요.", recommendation);
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
   if (staticOnly) return;
   try {
     const { restaurant } = await api(`/api/restaurants/${encodeURIComponent(store.id)}`, { signal: controller.signal });
-    if (!controller.signal.aborted) fillDetails(restaurant, preferred);
+    if (!controller.signal.aborted) fillDetails(restaurant, preferred, "", recommendation);
   } catch {
-    if (!controller.signal.aborted) fillDetails(store, preferred, "전체 메뉴를 불러오지 못했어요.");
+    if (!controller.signal.aborted) fillDetails(store, preferred, "전체 메뉴를 불러오지 못했어요.", recommendation);
   }
 }
 
@@ -170,15 +365,14 @@ function recommendationMenus(recommendation, store) {
   return lines;
 }
 
-function priceColumn(store, recommendation) {
-  const prices = [["최소 주문", won(store.minimum), ""]];
-  if (recommendation) {
-    const total = recommendation.total_price ?? recommendation.total;
-    const excess = recommendation.excess_price ?? recommendation.excess;
-    prices.push(["합계", won(total), "total-price"], ["초과", excess ? `+${won(excess)}` : "0원", ""]);
-    if (state.response?.people > 1) prices.push(["1인당 약", won(recommendation.per_person), ""]);
+function priceColumn(recommendation) {
+  const total = recommendation.total_price ?? recommendation.total;
+  const prices = [["주문 합계", won(total), "total-price"]];
+  if (state.response?.people > 1 && Number.isFinite(recommendation.per_person)) {
+    const label = total % state.response.people === 0 ? "1인당" : "1인당 약";
+    prices.push([label, won(recommendation.per_person), ""]);
   }
-  const totals = element("dl", recommendation ? "store-prices combo-totals" : "store-prices");
+  const totals = element("dl", "store-prices");
   for (const [label, value, style] of prices) {
     const metric = element("div", style);
     metric.append(element("dt", "", label), element("dd", "", value));
@@ -198,14 +392,31 @@ const unavailableReasons = {
 function storeRow(store, recommendation, unavailable) {
   const article = element("article", "store-row");
   const heading = element("header", "store-heading");
-  heading.append(element("p", "store-category", store.category), element("h3", "", store.name));
-  if (store.address) heading.append(element("p", "address", store.address));
+  const name = element("h3");
+  const openMenu = element("button", "store-name", store.name);
+  openMenu.type = "button";
+  openMenu.addEventListener("click", () => showDetails(store, recommendation));
+  name.append(openMenu);
+  heading.append(name);
+  const address = store.address || store.region;
+  const location = element("p", "store-location");
+  if (store.category) location.append(element("span", "store-category", store.category));
+  if (address) {
+    const street = element("span", "address", address);
+    street.title = address;
+    location.append(street);
+  }
+  if (location.childElementCount) heading.append(location);
+  heading.append(element("p", "store-minimum", Number.isFinite(store.minimum)
+    ? `최소주문 ${won(store.minimum)}` : "최소주문 정보 없음"));
   const menu = element("div", "store-menu");
   if (recommendation) {
     menu.append(recommendationMenus(recommendation, store));
     const matched = new Set(recommendation.menus?.filter(item => item.is_preferred)
       .flatMap(item => item.matched_preferences));
-    if (matched.size) menu.append(element("p", "menu-note", `조건 일치 · ${[...matched].join(", ")}`));
+    if (matched.size && state.response?.ai_status !== "applied") {
+      menu.append(element("p", "menu-note", `조건 일치 · ${[...matched].join(", ")}`));
+    }
     if (recommendation.matched_choices?.length) {
       menu.append(element("p", "menu-note", `내 취향 · ${recommendation.matched_choices.join(", ")}`));
     }
@@ -224,18 +435,31 @@ function storeRow(store, recommendation, unavailable) {
     if (state.query && reason) menu.append(element("p", "menu-note", reason));
   }
 
-  const details = element("button", "store-details", "전체 메뉴");
+  const details = element("button", "store-details menu-details", "전체 메뉴");
   details.type = "button";
   details.setAttribute("aria-label", `${store.name} 전체 메뉴`);
   details.addEventListener("click", () => showDetails(store, recommendation));
   const links = element("div", "store-links");
+  if (!staticOnly) {
+    links.append(comparison.button(store, recommendation, {
+      query: state.rawQuery || (state.query ? "메뉴 추천" : ""),
+      people: state.response?.people ?? 1,
+      budget: state.response?.budget,
+      status: unavailableReasons[unavailable?.status],
+    }));
+  }
   links.append(details);
-  if (!staticOnly && (store.menus.length || recommendation)) links.append(delivery.orderButton(store, recommendation));
+  if (!staticOnly && (store.menus.length || recommendation)) {
+    const order = delivery.orderButton(store, recommendation);
+    if (!recommendation) order.textContent = "주문하기";
+    links.append(order);
+  }
   const identity = element("div", "store-identity");
   identity.append(heading);
   if (!staticOnly) identity.append(delivery.storeActions(store, recommendation, !state.query));
   const checkout = element("div", "store-checkout");
-  checkout.append(priceColumn(store, recommendation), links);
+  if (recommendation) checkout.append(priceColumn(recommendation));
+  checkout.append(links);
   article.append(identity, menu, checkout);
   return article;
 }
@@ -292,15 +516,34 @@ function renderCategories(orders) {
   resultCategories.replaceChildren(...buttons);
 }
 
+function setupBrowseCategories(categories) {
+  const common = ["한식", "중식", "일식", "분식", "치킨", "카페·디저트"].filter(name => categories.includes(name));
+  browseCategories.replaceChildren(...["", ...common].map(name => {
+    const button = element("button", "", name || "전체");
+    button.type = "button";
+    button.dataset.category = name;
+    button.addEventListener("click", () => {
+      if (categoryField.value === name) return;
+      categoryField.value = name;
+      saveSearchAddress();
+      search();
+    });
+    return button;
+  }));
+}
+
 function render() {
   const response = state.response;
   const listing = state.listing;
   const home = response?.view === "feed";
+  menuDiscovery.hidden = Boolean(state.query);
+  markSelectedMenu(state.rawQuery.trim());
+  const withinBudget = Boolean(state.query && response?.budget != null);
   const recommendations = new Map(response?.results.map(choice => [choice.restaurant_id, choice]));
   const statuses = new Map(response?.unavailable.map(entry => [entry.restaurant.id, entry]));
   const matching = response ? [
     ...response.results.map(choice => choice.restaurant),
-    ...response.unavailable.map(choice => choice.restaurant),
+    ...(withinBudget ? [] : response.unavailable.map(choice => choice.restaurant)),
   ] : listing ? listing.restaurants : stores.filter(store => {
     if (regionField.value && store.region !== regionField.value) return false;
     if (categoryField.value && store.category !== categoryField.value) return false;
@@ -312,6 +555,10 @@ function render() {
     matching.sort((a, b) => score(b) - score(a));
   }
   renderCategories(home ? [] : response?.results ?? []);
+  browseCategories.hidden = Boolean(state.query || home || browseCategories.childElementCount < 2);
+  for (const button of browseCategories.children) {
+    button.setAttribute("aria-pressed", String(button.dataset.category === categoryField.value));
+  }
   const filtered = state.resultCategory ? matching.filter(store => store.category === state.resultCategory) : matching;
   if (staticOnly && state.query) {
     for (const store of filtered) {
@@ -324,9 +571,10 @@ function render() {
   relevanceOption.disabled = relevanceOption.hidden = staticOnly || !state.query;
   const hasRecommendations = filtered.some(store => recommendations.has(store.id));
   comboNote.hidden = !hasRecommendations;
-  resultsTitle.textContent = home ? [response.region, "내 취향 추천"].filter(Boolean).join(" ")
-    : response ? [response.region, "검색 결과"].filter(Boolean).join(" ")
-    : hasRecommendations ? "추천 가게" : "가게 목록";
+  const area = (response ? [response.region, response.district] : [regionField.value, districtField.value]).filter(Boolean).join(" ");
+  resultsTitle.textContent = home ? [area, "내 취향 추천"].filter(Boolean).join(" ")
+    : state.query ? [area, withinBudget && response.people > 1 ? `${response.people}인 주문 조합` : "검색 결과"].filter(Boolean).join(" ")
+    : `${area || "전국"} 가게`;
   sortField.options[0].textContent = response ? ({
     total_price: response.results.length ? "주문 합계 낮은순 (자동)" : "메뉴 가격 낮은순 (자동)",
     minimum_order: "최소 주문순 (자동)",
@@ -356,26 +604,66 @@ function render() {
   const resultCount = listing?.total ?? filtered.length;
   const start = listing ? 0 : (state.page - 1) * pageSize;
   const end = Math.min(start + pageSize, filtered.length);
-  listHead.hidden = !filtered.length;
+  updateFilterControls();
+  const aiSearching = Boolean(state.pending && state.query);
+  if (!aiSearching) aiSearchWait.hidden = true;
+  grid.inert = aiSearching;
+  summary.classList.toggle("sr-only", aiSearching);
+  grid.setAttribute("aria-busy", String(Boolean(state.pending)));
   const recommendedCount = filtered.filter(store => recommendations.has(store.id)).length;
+  pickCandidates = response ? filtered.filter(store => recommendations.has(store.id)).slice(0, 12)
+    .map(store => ({ store, recommendation: recommendations.get(store.id) })) : [];
+  pickButton.hidden = !pickCandidates.length || Boolean(state.pending);
+  saveButton.hidden = !completedSearch || !response || Boolean(state.pending);
+  if (!saveButton.hidden) {
+    const saved = searchHistory.isSaved(completedSearch);
+    saveButton.setAttribute("aria-pressed", String(saved));
+    saveButton.textContent = saved ? "저장됨" : "조건 저장";
+  }
   if (state.pending) {
-    summary.textContent = state.query ? "검색 중" : "가게 불러오는 중";
+    if (!aiSearching) summary.textContent = "가게 불러오는 중";
+    else if (aiSearchWait.hidden) summary.textContent = "";
   } else if (state.error) {
     summary.textContent = state.error;
   } else {
-    const label = staticOnly ? "오프라인 자료 " : response?.selection_limited ? "추천 후보 중 " : "";
+    const label = staticOnly ? "오프라인 자료 " : response?.selection_limited ? "추천 " : "";
     summary.textContent = `${label}${amountFormat.format(resultCount)}곳`;
     if (state.query && recommendedCount !== filtered.length) {
       summary.textContent += ` · 주문 조합 ${recommendedCount}곳`;
     }
   }
-  grid.replaceChildren(...filtered.slice(start, end).map(store =>
-    storeRow(store, recommendations.get(store.id), statuses.get(store.id))));
-  if (!filtered.length && !state.pending && !state.error) {
-    const empty = element("p", "empty");
-    empty.append(element("strong", "", state.query ? "검색 결과 없음" : "표시할 가게 없음"),
-      document.createTextNode(state.query ? "검색어나 지역을 바꿔 보세요." : "지역이나 음식 종류를 바꿔 보세요."));
-    grid.append(empty);
+  if (aiSearching) {
+    pagination.replaceChildren();
+    return;
+  }
+  if (state.pending) {
+    const placeholders = Array.from({ length: 3 }, () => {
+      const card = element("div", "store-row skeleton");
+      card.setAttribute("aria-hidden", "true");
+      for (let index = 0; index < 3; index += 1) card.append(element("span"));
+      return card;
+    });
+    grid.replaceChildren(...placeholders);
+  } else if (state.error) {
+    const error = element("div", "empty");
+    const retry = element("button", "store-details", "다시 시도");
+    retry.type = "button";
+    retry.addEventListener("click", () => search(true, state.page));
+    error.append(element("strong", "", state.error), retry);
+    grid.replaceChildren(error);
+  } else if (!filtered.length) {
+    const empty = element("div", "empty");
+    const title = withinBudget ? "예산 안에서 가능한 주문 조합이 없어요" : (state.query ? "검색 결과 없음" : "표시할 가게 없음");
+    const hint = withinBudget ? "예산을 늘리거나 지역을 바꿔 보세요."
+      : (state.query ? "검색어나 지역을 바꿔 보세요." : "지역이나 음식 종류를 바꿔 보세요.");
+    empty.append(element("strong", "", title), document.createTextNode(hint));
+    grid.replaceChildren(empty);
+  } else {
+    const columns = element("div", "store-columns");
+    columns.setAttribute("aria-hidden", "true");
+    for (const title of ["가게", "메뉴와 가격", "주문"]) columns.append(element("span", "", title));
+    grid.replaceChildren(columns, ...filtered.slice(start, end).map(store =>
+      storeRow(store, recommendations.get(store.id), statuses.get(store.id))));
   }
 
   const pages = Math.ceil(resultCount / pageSize);
@@ -395,23 +683,20 @@ function searchFeedback(message = "") {
 function showAnalysis(response) {
   const keys = {
     preferred_categories: "종류", preferred_ingredients: "재료", preferred_flavors: "맛",
-    preferred_cooking_methods: "조리", preferred_menus: "메뉴",
+    preferred_cooking_methods: "조리",
+    ...(response.ai_status === "applied" ? {} : { preferred_menus: "메뉴" }),
     excluded_ingredients: "제외 재료", excluded_flavors: "제외 맛", excluded_menus: "제외 메뉴",
     requirements: "요청",
   };
   const labels = Object.entries(keys).filter(([key]) => response.analysis[key]?.length)
     .map(([key, label]) => `${label} ${response.analysis[key].join(", ")}`);
-  if (response.people > 1 && response.per_person_budget != null && response.budget === response.people * response.per_person_budget) {
-    labels.push(`${response.people}명 × 1인 ${won(response.per_person_budget)} = 총 ${won(response.budget)}`);
-  } else {
-    if (response.people > 1) labels.push(`${response.people}명`);
-    if (response.per_person_budget != null) labels.push(`1인 예산 ${won(response.per_person_budget)}`);
-    if (response.budget != null) labels.push(`${response.people > 1 ? "총예산" : "예산"} ${won(response.budget)}`);
-  }
-  if (response.sort === "total_price") labels.push(response.results.length ? "주문 합계 낮은순" : "메뉴 가격 낮은순");
-  if (response.sort === "minimum_order") labels.push("최소 주문금액 낮은순");
-  tasteAnalysis.textContent = labels.join(" · ");
-  tasteAnalysis.hidden = !labels.length;
+  const parts = [];
+  if (response.budget != null) parts.push(element("strong", "", `총예산 ${won(response.budget)}`));
+  if (response.people > 1 && response.budget == null) labels.unshift(`${response.people}명`);
+  if (response.per_person_budget != null) labels.unshift(`1인 예산 ${won(response.per_person_budget)}`);
+  if (labels.length) parts.push(element("span", "", labels.join(" · ")));
+  tasteAnalysis.replaceChildren(...parts);
+  tasteAnalysis.hidden = !parts.length;
 }
 
 async function search(scroll = false, page = 1, keepResultCategory = false) {
@@ -420,6 +705,7 @@ async function search(scroll = false, page = 1, keepResultCategory = false) {
   state.pending = null;
   state.response = null;
   state.listing = null;
+  completedSearch = null;
   state.error = "";
   state.resultCategory = "";
   if (staticOnly && state.query && sortField.value === "default") sortField.value = "excess";
@@ -436,12 +722,21 @@ async function search(scroll = false, page = 1, keepResultCategory = false) {
 
   const controller = new AbortController();
   state.pending = controller;
+  const waitTimer = state.query ? setTimeout(() => {
+    if (state.pending !== controller) return;
+    grid.replaceChildren();
+    aiSearchWait.hidden = false;
+    summary.textContent = searchWaitMessage;
+  }, searchWaitDelay) : null;
   render();
   if (scroll) showResults();
   try {
-    const filters = { region: regionField.value, category: categoryField.value };
+    const settings = searchSettings();
+    const { region, district, category, verified } = settings;
+    const filters = { region, district, category };
+    const listingFilters = { ...filters, verified: Number(verified) };
     if (!state.query && !home) {
-      const params = new URLSearchParams({ ...filters, page, limit: pageSize, sort: sortField.value });
+      const params = new URLSearchParams({ ...listingFilters, page, limit: pageSize, sort: sortField.value });
       const listing = await api(`/api/restaurants?${params}`, { signal: controller.signal });
       if (!controller.signal.aborted) {
         state.listing = listing;
@@ -449,12 +744,13 @@ async function search(scroll = false, page = 1, keepResultCategory = false) {
       }
       return;
     }
-    const result = home ? await api(`/api/feed?${new URLSearchParams(filters)}`, {
+    const result = home ? await api(`/api/feed?${new URLSearchParams(listingFilters)}`, {
       signal: controller.signal, cache: "no-store",
     }) : await api("/api/recommend", {
       method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
       body: JSON.stringify({
-        query: state.rawQuery, ...filters,
+        query: settings.query || "뭐 먹지?", ...filters, budget: settings.budget, verified,
+        party_size: settings.partySize, per_person_budget: settings.perPerson, excluded_ingredients: settings.excluded,
         sort: { minimum: "minimum_order", excess: "excess_price", total: "total_price",
           relevance: "relevance" }[sortField.value],
       }),
@@ -465,14 +761,19 @@ async function search(scroll = false, page = 1, keepResultCategory = false) {
       state.resultCategory = selectedCategory;
     }
     if (home) return;
+    completedSearch = settings;
     showAnalysis(result);
     const exclusion = ["excluded_ingredients", "excluded_flavors", "excluded_menus"]
       .some(key => result.analysis[key]?.length);
-    if (exclusion) searchFeedback("제외 조건은 메뉴명과 분류를 기준으로 적용됩니다.");
+    const messages = [];
+    if (result.ai_status === "unavailable") messages.push("로컬 AI에 연결할 수 없어 기본 검색 결과를 표시합니다.");
+    if (exclusion) messages.push("제외 조건은 메뉴명과 분류를 기준으로 적용됩니다.");
+    searchFeedback(messages.join(" "));
   } catch (error) {
     if (controller.signal.aborted) return;
     state.error = error.status === 400 ? error.message : "가게 목록을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.";
   } finally {
+    clearTimeout(waitTimer);
     if (!controller.signal.aborted) {
       state.pending = null;
       render();
@@ -480,34 +781,100 @@ async function search(scroll = false, page = 1, keepResultCategory = false) {
   }
 }
 
-document.querySelector("#search-form").addEventListener("submit", (event) => {
+searchForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  state.rawQuery = searchField.value.trim();
-  state.query = normalize(state.rawQuery);
+  readSearchField();
+  if (state.query) searchHistory.remember(searchSettings());
+  saveSearchAddress(true);
   search(true);
 });
-const groupExample = document.querySelector("#group-example");
-groupExample.hidden = staticOnly;
 for (const shortcut of document.querySelectorAll("[data-query]")) {
   shortcut.addEventListener("click", () => {
     searchField.value = shortcut.dataset.query;
-    document.querySelector("#search-form").requestSubmit();
+    searchForm.requestSubmit();
   });
 }
 searchField.addEventListener("input", () => {
-  if (searchField.value.trim()) return;
-  state.rawQuery = state.query = "";
+  clearQuery.hidden = !searchField.value;
+  if (searchField.value.trim() || !state.rawQuery) return;
+  readSearchField();
+  saveSearchAddress();
+  search();
+});
+clearQuery.addEventListener("click", () => {
+  searchField.value = "";
+  readSearchField();
+  saveSearchAddress();
+  searchField.focus();
   search();
 });
 regionField.addEventListener("change", () => {
   regionPicked = true;
+  loadDistricts();
+  saveSearchAddress();
   search();
 });
-categoryField.addEventListener("change", () => search());
+for (const field of [categoryField, districtField, verifiedField]) field.addEventListener("change", () => {
+  saveSearchAddress();
+  search();
+});
+applyBudget.addEventListener("click", () => searchForm.requestSubmit());
+filterToggle.addEventListener("click", () => {
+  filterPanel.hidden = !filterPanel.hidden;
+  filterToggle.setAttribute("aria-expanded", String(!filterPanel.hidden));
+});
+function updateRecommendationFilters() {
+  if (![budgetField, personBudgetField].every(field => field.reportValidity())) return;
+  if (!state.query) {
+    updateFilterControls();
+    return;
+  }
+  if (!state.rawQuery && !hasRecommendationFilters(recommendationFilters())) state.query = "";
+  saveSearchAddress();
+  search();
+}
+for (const field of [budgetField, personBudgetField]) field.addEventListener("input", updateFilterControls);
+for (const field of [budgetField, personBudgetField, partyField, ...ingredientFields]) {
+  field.addEventListener("change", updateRecommendationFilters);
+}
+for (const preset of budgetPresets) preset.addEventListener("click", () => {
+  budgetField.value = budgetField.value === preset.dataset.budget ? "" : preset.dataset.budget;
+  updateRecommendationFilters();
+});
 sortField.addEventListener("change", () => {
   state.page = 1;
+  saveSearchAddress();
   if (!staticOnly && (state.query || !state.response)) search(false, 1, true);
   else render();
+});
+resetFilters.addEventListener("click", () => {
+  regionPicked = true;
+  regionField.value = categoryField.value = budgetField.value = "";
+  loadDistricts();
+  restoreAdvanced({});
+  verifiedField.checked = false;
+  sortField.value = "default";
+  state.query = normalize(state.rawQuery);
+  saveSearchAddress();
+  regionField.focus();
+  search();
+});
+window.addEventListener("popstate", async () => {
+  if (!catalogReady || staticOnly) return;
+  regionPicked = true;
+  if (await restoreSearchAddress()) search();
+});
+saveButton.addEventListener("click", () => {
+  if (!completedSearch) return;
+  searchHistory.toggleSaved(completedSearch);
+});
+pickButton.addEventListener("click", () => {
+  const alternatives = pickCandidates.filter(({ store }) => store.id !== lastPick);
+  const options = alternatives.length ? alternatives : pickCandidates;
+  if (!options.length) return;
+  const { store, recommendation } = options[Math.floor(Math.random() * options.length)];
+  lastPick = store.id;
+  showDetails(store, recommendation);
 });
 dialog.addEventListener("click", (event) => {
   if (event.target === dialog) dialog.close();
@@ -523,6 +890,7 @@ function applyAccount(account) {
     regionField.value = account?.region || "";
     regionPicked = false;
   }
+  if (regionField.value !== previousRegion) loadDistricts();
   if (!state.query || regionField.value !== previousRegion) search();
   else render();
 }
@@ -533,12 +901,30 @@ const delivery = installDelivery({
   refreshFeed: () => { if (!state.query) search(); },
   enabled: !staticOnly,
 });
+const comparison = installComparison({ element, won, showDetails, focusResults: showResults, copyButton });
+const searchHistory = installSearchHistory({
+  element, won, focusSearch: () => searchField.focus(),
+  onSavedChange: () => render(),
+  restore: async (entry) => {
+    searchField.value = entry.query;
+    regionPicked = true;
+    setSelect(regionField, entry.region);
+    setSelect(categoryField, entry.category);
+    setSelect(sortField, entry.sort);
+    budgetField.value = entry.budget ?? "";
+    verifiedField.checked = entry.verified;
+    restoreAdvanced(entry);
+    if (await loadDistricts(entry.district)) searchForm.requestSubmit();
+  },
+});
+
 function setFilters(regions, categories) {
   for (const [field, options] of [[regionField, regions], [categoryField, categories.sort((a, b) => a.localeCompare(b, "ko"))]]) {
     const value = field.value;
     field.replaceChildren(field.options[0], ...options.map(option => new Option(option, option)));
     if (options.includes(value)) field.value = value;
   }
+  setupBrowseCategories(categories);
   accounts.setRegions(regions);
 }
 
@@ -548,14 +934,20 @@ async function loadCatalog() {
     try {
       const [regions, categories] = await Promise.all([api("/api/regions"), api("/api/categories")]);
       setFilters(regions.regions, categories.categories);
-      search();
+      catalogReady = true;
+      comparison.enableNavigation();
+      if (await restoreSearchAddress()) search();
       accounts.load();
       return;
     } catch {
       staticOnly = true;
     }
   }
-  groupExample.hidden = true;
+  for (const control of document.querySelectorAll("[data-online-query], #budget-control, #verified-control, #advanced-filters")) {
+    control.hidden = true;
+  }
+  budgetField.disabled = true;
+  personBudgetField.disabled = true;
   document.querySelector("#activity-nav").hidden = true;
   const script = document.createElement("script");
   script.src = "catalog.js?v=offline-minimum-2";

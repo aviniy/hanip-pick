@@ -1,0 +1,173 @@
+dialog {
+  width: min(600px, calc(100% - 32px));
+  max-height: min(84dvh, 790px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 16px 64px rgb(36 31 24 / 16%);
+  overscroll-behavior: contain;
+}
+dialog::backdrop { background: rgb(26 26 23 / 47%); }
+dialog .dialog-head {
+  padding: 17px 24px;
+  gap: 12px;
+  border-color: var(--line);
+}
+dialog .dialog-head h2 {
+  color: var(--ink);
+  margin: 0;
+  font-size: 1.42rem;
+  font-weight: 740;
+  letter-spacing: -.035em;
+}
+dialog .dialog-head h2:focus, dialog .basket-items h3:focus { outline: none; }
+dialog .close {
+  display: grid;
+  place-content: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  font: 26px/1 Arial, sans-serif;
+}
+dialog .close:hover { background: var(--tint); }
+dialog #dialog-category {
+  display: block;
+  margin: 0 0 3px;
+  padding: 0;
+  color: var(--muted);
+  background: none;
+  font-size: .78rem;
+  font-weight: 620;
+}
+dialog #dialog-body, dialog .delivery-body, dialog .account-form { padding: 20px 24px 24px; }
+dialog .dialog-meta {
+  margin: 0 0 21px;
+  padding: 0 0 17px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+}
+dialog .dialog-meta > :first-child, dialog .dialog-meta .minimum { color: var(--ink); }
+dialog .dialog-meta a[href^="https:"] { display: block; font-size: .75rem; }
+dialog .copy-details { min-height: 36px; color: var(--muted); }
+dialog #dialog-body h3, dialog .delivery-body h3 { font-weight: 720; letter-spacing: -.025em; }
+dialog .detail-combination {
+  padding: 14px 16px;
+  border: 0;
+  border-left: 3px solid var(--accent);
+  border-radius: 0;
+  background: var(--tint);
+}
+dialog .detail-combination strong { color: var(--ink); }
+dialog .detail-menu-tools { margin-block: 12px; }
+dialog .detail-menu-tools input[type=search],
+dialog .account-field :is(input, select, textarea) {
+  min-height: 44px;
+  border: 1px solid var(--field);
+  border-radius: 4px;
+  background-color: #fff;
+  padding-inline: 12px;
+  color: var(--ink);
+}
+dialog .detail-menu-tools label { min-height: 40px; }
+dialog .menu-list .menu-row { padding: 12px 0; }
+dialog .menu-price, dialog .basket-row output, dialog .receipt strong { font-variant-numeric: tabular-nums; }
+
+dialog.account-dialog { width: min(420px, calc(100% - 32px)); }
+dialog .account-form { gap: 16px; }
+dialog .account-field { gap: 5px; }
+dialog .taste-groups label { border-radius: 4px; }
+dialog .taste-groups label:has(:checked) { background: var(--accent-tint); }
+dialog .account-link, dialog .address-link, dialog .text-action { color: var(--ink); }
+dialog .account-submit, dialog .order-action {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+  border-radius: 5px;
+  font-weight: 690;
+}
+dialog .account-submit { min-height: 47px; font-size: .96rem; }
+dialog .account-submit:disabled {
+  background: var(--tint);
+  border-color: var(--line);
+  color: var(--muted);
+  opacity: 1;
+}
+dialog .account-link { text-underline-offset: .25em; }
+
+#delivery-dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
+#delivery-dialog .dialog-head, #delivery-dialog .delivery-footer, #delivery-message { flex: none; }
+#delivery-dialog .delivery-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+dialog .basket-items { margin-block: 20px; scroll-margin: 16px; }
+dialog .basket-items h3 { margin-bottom: 11px; }
+dialog .basket-row {
+  grid-template-columns: minmax(0, 1fr) 44px 22px 44px auto;
+  gap: 0;
+  padding-block: 12px;
+}
+dialog .basket-row > div { padding-right: 12px; }
+dialog .basket-row strong { font-weight: 670; }
+dialog .step {
+  height: 44px;
+  min-width: 44px;
+  border-color: var(--line);
+  border-radius: 4px;
+  color: var(--ink);
+  background: #fff;
+  font-size: 1.1rem;
+}
+dialog .remove-item { min-height: 44px; }
+dialog .menu-picker summary { padding: 14px 0; border-top: 1px solid var(--line); color: var(--ink); }
+dialog .picker-row { padding-block: 11px; }
+dialog .picker-row button { min-height: 42px; min-width: 52px; }
+dialog .delivery-footer {
+  position: static;
+  gap: 5px;
+  padding: 10px 24px 14px;
+  background: var(--paper);
+}
+dialog .delivery-footer .address-link { min-height: 36px; font-weight: 650; }
+dialog .delivery-footer > .quiet:last-child { font-size: .72rem; text-align: center; }
+dialog .receipt h3 { margin-block: 3px 9px; }
+dialog .receipt > strong { display: block; margin-block: 9px 4px; }
+
+#compare-dialog .compare-body { padding: 0 24px 22px; }
+dialog .compare-table thead th { border-bottom: 1px solid var(--ink); }
+dialog .compare-table th, dialog .compare-table td { padding: 13px 9px; }
+dialog .compare-table .lowest-comparison { background: var(--accent-tint); color: var(--accent-dark); }
+
+@media (max-width: 600px) {
+  html:has(dialog[open]) { overflow: hidden; }
+  dialog[open], #compare-dialog[open], #delivery-dialog[open], #info[open] {
+    position: fixed;
+    inset: auto 0 0;
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(100dvh - max(14px, env(safe-area-inset-top)));
+    margin: 0;
+    border: 0;
+    border-radius: 13px 13px 0 0;
+  }
+  dialog .dialog-head { padding: 11px 16px; }
+  dialog .dialog-head h2 { font-size: 1.2rem; }
+  dialog #dialog-body, dialog .delivery-body, dialog .account-form, #compare-dialog .compare-body {
+    padding: 16px 16px max(20px, env(safe-area-inset-bottom));
+  }
+  dialog .delivery-footer { padding: 8px 16px max(9px, env(safe-area-inset-bottom)); }
+  dialog .account-field :is(input, select, textarea), dialog .detail-menu-tools input[type=search] { font-size: 16px; }
+  #compare-dialog .compare-body { padding-inline: 8px; }
+  dialog .compare-table tr > :first-child {
+    position: sticky;
+    left: 0;
+    width: 74px;
+    background: var(--paper);
+    box-shadow: inset -1px 0 var(--line);
+  }
+}
+@media (max-height: 470px) {
+  #delivery-dialog[open] { display: block; overflow: auto; }
+  #delivery-dialog .delivery-body { overflow: visible; }
+}
